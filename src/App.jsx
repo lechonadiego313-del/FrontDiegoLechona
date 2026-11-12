@@ -176,8 +176,6 @@ function Table({ headers, children, serverPagination }) {
   const pageCount = Math.ceil(rows.length / pageSize);
   const currentPage = Math.min(page, Math.max(0, pageCount - 1));
 
-  useEffect(() => setPage(0), [children]);
-
   return (
     <>
       <div className="table-wrap">
