@@ -32,6 +32,11 @@ const FIELD_TYPES = {
   tipo_plaga: "Tipo de plaga",
   lote: "Lote",
 };
+const MODULE_ICONS = {
+  agua: "AG", lyd: "LD", res: "RS", plag: "PL", mant: "MT", mues: "MS",
+  cap: "FC", cp: "CP", pqrs: "PQ", traz: "TR", vid: "VD", aud: "AU",
+  bpm: "BP", quim: "SQ", temp: "TP", doc: "DC",
+};
 const TODAY = new Date().toISOString().slice(0, 10);
 const DEFAULT_MONTH = TODAY.slice(0, 7);
 const emptyMasters = () => Object.fromEntries(Object.keys(MASTER_NAMES).map((key) => [key, []]));
@@ -275,12 +280,21 @@ export default function App() {
   const [reportLoading, setReportLoading] = useState(true);
   const [moduleRefresh, setModuleRefresh] = useState(0);
   const [requestState, setRequestState] = useState({ pending: 0, writes: 0 });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     const updateRequestState = (event) => setRequestState(event.detail);
     window.addEventListener("lechona:request-state", updateRequestState);
     return () => window.removeEventListener("lechona:request-state", updateRequestState);
   }, []);
+  useEffect(() => {
+    if (!mobileNavOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mobileNavOpen]);
   const dataLoaded = Boolean(data);
   const refresh = useCallback(async () => {
     if (!sessionStorage.getItem("lechona_access_token")) {
@@ -370,6 +384,12 @@ export default function App() {
     setModuleId(id);
     setView(id);
     setTab("res");
+    setMobileNavOpen(false);
+  };
+
+  const openSpecialView = (nextView) => {
+    setView(nextView);
+    setMobileNavOpen(false);
   };
 
   const handleLogin = (accessToken) => {
@@ -410,29 +430,40 @@ export default function App() {
   return (
     <div className="layout">
       <RequestIndicator requestState={requestState} />
-      <aside className="sidebar no-print">
+      <aside id="primary-navigation" className={`sidebar no-print ${mobileNavOpen ? "open" : ""}`}>
         <div className="brand">
           <div className="brand-mark">DL</div>
           <strong>Diego Lechona</strong>
-          <span>Calidad e inocuidad</span>
+          <span>Sistema de gestión</span>
         </div>
-        <button className={`nav-item ${view === "dash" ? "active" : ""}`} onClick={() => setView("dash")}>Dashboard</button>
+        <button className={`nav-item ${view === "dash" ? "active" : ""}`} onClick={() => openSpecialView("dash")}><span className="nav-icon">IN</span><span>Inicio</span></button>
         <div className="nav-label">Programas</div>
         {(data.modules || []).map((item) => (
           <button key={item.id} className={`nav-item ${view === item.id ? "active" : ""}`} onClick={() => openModule(item.id)}>
-            {item.name}
+            <span className="nav-icon">{MODULE_ICONS[item.id] || item.name.slice(0, 2).toUpperCase()}</span><span>{item.name}</span>
           </button>
         ))}
         <div className="nav-label">Control de salidas</div>
-        <button className={`nav-item ${view === "dispatch-control" ? "active" : ""}`} onClick={() => setView("dispatch-control")}>Despacho y ventas</button>
+        <button className={`nav-item ${view === "dispatch-control" ? "active" : ""}`} onClick={() => openSpecialView("dispatch-control")}><span className="nav-icon">DV</span><span>Despacho y ventas</span></button>
         <div className="nav-label">Administración</div>
-        <button className={`nav-item ${view === "mae" ? "active" : ""}`} onClick={() => setView("mae")}>Maestros</button>
+        <button className={`nav-item ${view === "mae" ? "active" : ""}`} onClick={() => openSpecialView("mae")}><span className="nav-icon">MA</span><span>Maestros</span></button>
         {/* <button className={`nav-item ${view === "bk" ? "active" : ""}`} onClick={() => setView("bk")}>Backup / Datos</button> */}
-        {canManageUsers && <button className={`nav-item ${view === "users" ? "active" : ""}`} onClick={() => setView("users")}>Usuarios</button>}
+        {canManageUsers && <button className={`nav-item ${view === "users" ? "active" : ""}`} onClick={() => openSpecialView("users")}><span className="nav-icon">US</span><span>Usuarios</span></button>}
       </aside>
+      {mobileNavOpen && <button type="button" className="mobile-nav-backdrop no-print" aria-label="Cerrar menú" onClick={() => setMobileNavOpen(false)} />}
       <main className="content">
         <header className="topbar no-print">
-          <div>
+          <button
+            type="button"
+            className="mobile-menu-button"
+            aria-label={mobileNavOpen ? "Cerrar menú principal" : "Abrir menú principal"}
+            aria-controls="primary-navigation"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen((value) => !value)}
+          >
+            <span /><span /><span />
+          </button>
+          <div className="topbar-title">
             <span className="eyebrow">GESTIÓN DE CALIDAD E INOCUIDAD</span>
             <h1>{view === "dash" ? "Dashboard" : view === "mae" ? "Maestros" : view === "bk" ? "Backup / Datos" : view === "users" ? "Usuarios" : view === "dispatch-control" ? "Control de salidas" : module?.name}</h1>
           </div>
@@ -517,11 +548,25 @@ function Login({ onLogin }) {
 
   return (
     <main className="login-page">
+      <section className="login-showcase" aria-label="Sistema de gestión de calidad">
+        <div className="login-showcase-brand"><span className="brand-mark">DL</span><strong>Diego Lechona</strong></div>
+        <div className="login-showcase-copy">
+          <div className="quality-illustration" aria-hidden="true">
+            <span className="quality-clipboard"><i /><i /><i /></span>
+            <span className="quality-flask" />
+            <span className="quality-chart"><i /><i /><i /></span>
+            <span className="quality-badge">✓</span>
+          </div>
+          <h2>Calidad, control y mejora continua</h2>
+          <p>Programas, registros y acciones en un espacio claro y organizado.</p>
+        </div>
+        <small>Plataforma interna de gestión empresarial</small>
+      </section>
       <form className="login-card" onSubmit={submit}>
-        <div className="brand-mark login-mark">DL</div>
-        <span className="eyebrow">GESTIÓN DE CALIDAD E INOCUIDAD</span>
-        <h1>Iniciar sesión</h1>
-        <p>Ingresa con la cuenta que te asignó el administrador.</p>
+        <div className="login-mobile-brand"><span className="brand-mark login-mark">DL</span><strong>Diego Lechona</strong></div>
+        <span className="eyebrow">GESTIÓN DE LA CALIDAD</span>
+        <h1>Bienvenido</h1>
+        <p>Ingresa a tu plataforma de gestión de calidad.</p>
         {error && <div className="message error" role="alert">{error}</div>}
         <label>Usuario
           <input autoComplete="username" required autoFocus value={username} onChange={(event) => setUsername(event.target.value)} />
