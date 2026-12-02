@@ -27,6 +27,7 @@ const FIELD_TYPES = {
   proveedor: "Proveedor",
   cliente: "Cliente",
   equipo: "Equipo",
+  responsable: "Persona / responsable",
   superficie: "Superficie",
   utensilio: "Utensilio",
   tipo_plaga: "Tipo de plaga",
@@ -616,7 +617,7 @@ function Dashboard({ data, report, month, loading, onPrint }) {
       field,
       label: `${module.name} › ${format.name} › ${field.n}`,
     }));
-  });
+  }).filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index);
   const [seriesId, setSeriesId] = useState("");
   if (loading) return <DashboardLoading />;
   if (!report) return <section className="card"><Empty>No se pudieron cargar los indicadores.</Empty></section>;
@@ -693,6 +694,8 @@ function Masters({ data, notify, setError }) {
   const [filter, setFilter] = useState("");
   const [equipmentConfig, setEquipmentConfig] = useState({ type: "Refrigeración", min: "0", max: "4" });
   const [personnelCargo, setPersonnelCargo] = useState("");
+  const [supplierConfig, setSupplierConfig] = useState({ classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "" });
+  const [editingSupplier, setEditingSupplier] = useState(null);
   const name = MASTER_NAMES[category];
   const masters = data.masters || emptyMasters();
   const items = masters[category] || [];
@@ -706,6 +709,8 @@ function Masters({ data, notify, setError }) {
     setValue("");
     setEquipmentConfig({ type: "Refrigeración", min: "0", max: "4" });
     setPersonnelCargo("");
+    setSupplierConfig({ classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "" });
+    setEditingSupplier(null);
     setError("");
   };
 
@@ -726,7 +731,7 @@ function Masters({ data, notify, setError }) {
     const saved = await notify(
       () => api(`/masters/${category}`, {
         method: "POST",
-        body: JSON.stringify({ value: normalizedValue, ...(category === "equipos" ? { config: equipmentConfig } : category === "personal" ? { config: { cargo: personnelCargo } } : {}) }),
+        body: JSON.stringify({ value: normalizedValue, ...(category === "equipos" ? { config: equipmentConfig } : category === "personal" ? { config: { cargo: personnelCargo } } : category === "proveedores" ? { config: supplierConfig } : {}) }),
       }),
       `Se agregó el elemento a ${name.toLocaleLowerCase("es")}.`,
       "bootstrap",
@@ -746,6 +751,16 @@ function Masters({ data, notify, setError }) {
       `Se actualizó el rango de “${item.value}”.`,
       "bootstrap",
     );
+  };
+
+  const saveSupplier = async (event) => {
+    event.preventDefault();
+    const saved = await notify(
+      () => api(`/masters/proveedores/${editingSupplier.id}`, { method: "PUT", body: JSON.stringify({ config: editingSupplier.config }) }),
+      `Se actualizó la ficha de “${editingSupplier.value}”.`,
+      "bootstrap",
+    );
+    if (saved) setEditingSupplier(null);
   };
 
   const removeItem = (item) => {
@@ -788,6 +803,11 @@ function Masters({ data, notify, setError }) {
             <label>Temperatura máxima (°C)<input required type="number" step="any" value={equipmentConfig.max} onChange={(event) => setEquipmentConfig({ ...equipmentConfig, max: event.target.value })} /></label>
           </>}
           {category === "personal" && <label>Cargo<input required value={personnelCargo} maxLength="120" onChange={(event) => setPersonnelCargo(event.target.value)} placeholder="Cargo o función" /></label>}
+          {category === "proveedores" && <>
+            <label>Clasificación<select value={supplierConfig.classification} onChange={(event) => setSupplierConfig({ ...supplierConfig, classification: event.target.value })}><option>A</option><option>B</option><option>C</option><option>Crítico</option></select></label>
+            <label>Correo<input type="email" value={supplierConfig.email} onChange={(event) => setSupplierConfig({ ...supplierConfig, email: event.target.value })} /></label>
+            <label>NIT / RUT<input value={supplierConfig.nit} onChange={(event) => setSupplierConfig({ ...supplierConfig, nit: event.target.value })} /></label>
+          </>}
           <button className="primary" type="submit">Agregar</button>
           <label className="master-filter">
             Filtrar tabla
@@ -806,16 +826,18 @@ function Masters({ data, notify, setError }) {
             : `Mostrando ${filteredItems.length} de ${items.length} elemento(s)`}
         </div>
         {filteredItems.length ? (
-          <Table headers={category === "equipos" ? ["#", "Nombre", "Tipo", "Rango", "Fecha de creación", "Acciones"] : category === "personal" ? ["#", "Nombre", "Cargo", "Fecha de creación", "Acciones"] : ["#", "Nombre", "Fecha de creación", "Acciones"]}>
+          <Table headers={category === "equipos" ? ["#", "Nombre", "Tipo", "Rango", "Fecha de creación", "Acciones"] : category === "personal" ? ["#", "Nombre", "Cargo", "Fecha de creación", "Acciones"] : category === "proveedores" ? ["#", "Proveedor", "Clasificación", "Contacto", "Próxima evaluación", "Acciones"] : ["#", "Nombre", "Fecha de creación", "Acciones"]}>
             {filteredItems.map((item, index) => (
               <tr key={item.id}>
                 <td>{index + 1}</td>
                 <td className="master-value">{item.value}</td>
                 {category === "equipos" && <><td>{item.config?.type || "Sin configurar"}</td><td>{item.config?.min != null && item.config?.max != null ? `${item.config.min} a ${item.config.max} °C` : "—"}</td></>}
                 {category === "personal" && <td>{item.config?.cargo || "—"}</td>}
-                <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString("es-CO") : "—"}</td>
+                {category === "proveedores" && <><td>{item.config?.classification || "—"}</td><td>{item.config?.email || item.config?.phone || "—"}</td><td>{item.config?.nextEvaluation || "—"}</td></>}
+                {category !== "proveedores" && <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString("es-CO") : "—"}</td>}
                 <td>
                   {category === "equipos" && <button onClick={() => configureEquipment(item)}>Configurar</button>}
+                  {category === "proveedores" && <button onClick={() => setEditingSupplier({ ...item, config: { classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "", ...(item.config || {}) } })}>Ficha / actualizar</button>}
                   <button className="danger-button" onClick={() => removeItem(item)}>Eliminar</button>
                 </td>
               </tr>
@@ -828,6 +850,18 @@ function Masters({ data, notify, setError }) {
               : "Este maestro está vacío. Usa el formulario para agregar el primer elemento."}
           </Empty>
         )}
+        {editingSupplier && <form className="form-grid supplier-profile" onSubmit={saveSupplier}>
+          <div className="wide-field"><h3>Ficha de {editingSupplier.value}</h3><p className="hint">Los soportes (RUT, Cámara de Comercio y fichas técnicas) se cargan en Control de clientes y proveedores → Documentos, usando el nombre del proveedor.</p></div>
+          <label>Clasificación<select value={editingSupplier.config.classification} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, classification: e.target.value } })}><option>A</option><option>B</option><option>C</option><option>Crítico</option></select></label>
+          <label>Contacto<input value={editingSupplier.config.contact} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, contact: e.target.value } })} /></label>
+          <label>Correo<input required type="email" value={editingSupplier.config.email} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, email: e.target.value } })} /></label>
+          <label>Teléfono<input required value={editingSupplier.config.phone} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, phone: e.target.value } })} /></label>
+          <label>NIT / RUT<input required value={editingSupplier.config.nit} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, nit: e.target.value } })} /></label>
+          <label>Vigencia RUT<input type="date" value={editingSupplier.config.rutExpiry} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, rutExpiry: e.target.value } })} /></label>
+          <label>Vigencia Cámara de Comercio<input type="date" value={editingSupplier.config.chamberExpiry} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, chamberExpiry: e.target.value } })} /></label>
+          <label>Próxima evaluación<input required type="date" value={editingSupplier.config.nextEvaluation} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, nextEvaluation: e.target.value } })} /></label>
+          <div className="action-row"><button className="primary">Guardar ficha</button><button type="button" onClick={() => setEditingSupplier(null)}>Cancelar</button></div>
+        </form>}
       </section>
     );
   }
@@ -1144,7 +1178,7 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
 }
 
 function FieldInput({ field, masters, value, onChange }) {
-  const masterCategory = { producto: "productos", area: "areas", punto: "puntos", proveedor: "proveedores", cliente: "clientes", equipo: "equipos", superficie: "superficies", utensilio: "utensilios", tipo_plaga: "tipos_plagas" }[field.t];
+  const masterCategory = { producto: "productos", area: "areas", punto: "puntos", proveedor: "proveedores", cliente: "clientes", equipo: "equipos", responsable: "personal", superficie: "superficies", utensilio: "utensilios", tipo_plaga: "tipos_plagas" }[field.t];
   const label = `${field.n}${field.t === "num" && (field.u || field.min !== "" || field.max !== "") ? ` (${field.u}${field.min !== "" || field.max !== "" ? ` ${field.min ?? ""}–${field.max ?? ""}` : ""})` : ""}`;
   if (field.t === "chk") return <label>{label}<select value={value} onChange={(e) => onChange(e.target.value)}><option value="">Seleccionar…</option><option>Sí</option><option>No</option></select></label>;
   if (field.t === "cumple") return <label>{label}<select value={value} onChange={(e) => onChange(e.target.value)}><option value="">Seleccionar…</option><option>Cumple</option><option>No cumple</option></select></label>;
@@ -1193,6 +1227,9 @@ function Schedules({ moduleId, schedules, notify, personnel }) {
     const saved = await notify(() => api(`/modules/${moduleId}/schedules`, { method: "POST", body: JSON.stringify(form) }), "Actividad agregada.");
     if (saved) setForm({ name: "", date: TODAY, rep: "Única", resp: "" });
   };
+  const orderedSchedules = [...schedules].sort((a, b) =>
+    String(a.date).localeCompare(String(b.date)) || String(a.name).localeCompare(String(b.name), "es"),
+  );
   return <>
     <section className="card"><h2>Agregar actividad</h2><form className="form-grid" onSubmit={add}>
       <label>Actividad<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
@@ -1200,8 +1237,8 @@ function Schedules({ moduleId, schedules, notify, personnel }) {
       <label>Repetir<select value={form.rep} onChange={(e) => setForm({ ...form, rep: e.target.value })}>{[["Única", "Única"], ["1", "Diaria"], ["7", "Semanal"], ["15", "Quincenal"], ["30", "Mensual"], ["90", "Trimestral"], ["180", "Semestral"], ["365", "Anual"]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>Responsable<input list="personnel-schedules" value={form.resp} onChange={(e) => setForm({ ...form, resp: e.target.value })} /></label><PersonnelOptions id="personnel-schedules" items={personnel} /><button className="primary">Agregar</button>
     </form></section>
-    <section className="card"><h2>Cronograma</h2>{schedules.length ? <Table headers={["Actividad", "Fecha", "Repetición", "Responsable", "Estado", ""]}>
-      {schedules.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.date}</td><td>{item.rep === "Única" ? "Única" : `Cada ${item.rep} días`}</td><td>{item.resp || "—"}</td><td><StatusTag bad={!item.ok && item.date < TODAY}>{item.ok ? "Cumplida" : item.date < TODAY ? "Vencida" : "Pendiente"}</StatusTag></td>
+    <section className="card"><h2>Cronograma</h2><p className="hint">Ordenado de la fecha más próxima a la más lejana.</p>{orderedSchedules.length ? <Table headers={["Actividad", "Fecha", "Repetición", "Responsable", "Estado", ""]}>
+      {orderedSchedules.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.date}</td><td>{item.rep === "Única" ? "Única" : `Cada ${item.rep} días`}</td><td>{item.resp || "—"}</td><td><StatusTag bad={!item.ok && item.date < TODAY}>{item.ok ? "Cumplida" : item.date < TODAY ? "Vencida" : "Pendiente"}</StatusTag></td>
         <td className="action-cell">{!item.ok && <button onClick={() => notify(() => api(`/modules/${moduleId}/schedules/${item.id}/complete`, { method: "POST", body: JSON.stringify({}) }), "Actividad marcada como cumplida.")}>✓ Cumplir</button>}<button className="danger-button" onClick={() => notify(() => api(`/modules/${moduleId}/schedules/${item.id}`, { method: "DELETE" }), "Actividad eliminada.")}>Eliminar</button></td></tr>)}
     </Table> : <Empty />}</section>
   </>;
