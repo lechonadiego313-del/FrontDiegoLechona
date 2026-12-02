@@ -1,5 +1,6 @@
 import { Children, useCallback, useEffect, useState } from "react";
 import DispatchControl from "./DispatchControl.jsx";
+import ConfirmDialog, { requestConfirm } from "./ConfirmDialog.jsx";
 
 const MASTER_NAMES = {
   productos: "Productos",
@@ -430,6 +431,7 @@ export default function App() {
 
   return (
     <div className="layout">
+      <ConfirmDialog />
       <RequestIndicator requestState={requestState} />
       <aside id="primary-navigation" className={`sidebar no-print ${mobileNavOpen ? "open" : ""}`}>
         <div className="brand">
@@ -763,8 +765,8 @@ function Masters({ data, notify, setError }) {
     if (saved) setEditingSupplier(null);
   };
 
-  const removeItem = (item) => {
-    if (!window.confirm(`¿Deseas eliminar “${item.value}” de ${name}?`)) return;
+  const removeItem = async (item) => {
+    if (!await requestConfirm({ title: `Eliminar ${item.value}`, message: `¿Deseas eliminar este elemento de ${name}?`, detail: "Esta acción no se puede deshacer." })) return;
     notify(
       () => api(`/masters/${category}/${item.id}`, { method: "DELETE" }),
       `Se eliminó “${item.value}” de ${name.toLocaleLowerCase("es")}.`,
@@ -936,7 +938,7 @@ function Documents({ moduleId, documents, notify }) {
       </section>
       <section className="card"><h2>Documentos registrados</h2>
         {documents.length ? <Table headers={["Documento", "Tipo", "Versión", "Revisión", "Archivo", ""]}>
-          {documents.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.tipo}</td><td>{item.ver}</td><td>{item.rev || "—"}</td><td>{item.file ? <button className="link-button" onClick={() => download(item)}>Descargar {item.file}</button> : "—"}</td><td><button className="danger-button" onClick={() => notify(() => api(`/modules/${moduleId}/documents/${item.id}`, { method: "DELETE" }), "Documento eliminado.")}>Eliminar</button></td></tr>)}
+          {documents.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.tipo}</td><td>{item.ver}</td><td>{item.rev || "—"}</td><td>{item.file ? <button className="link-button" onClick={() => download(item)}>Descargar {item.file}</button> : "—"}</td><td><button className="danger-button" onClick={() => requestConfirm({ title: "Eliminar documento", message: `Se eliminará “${item.name}”${item.file ? " y su archivo adjunto" : ""}.` }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/documents/${item.id}`, { method: "DELETE" }), "Documento eliminado."))}>Eliminar</button></td></tr>)}
         </Table> : <Empty />}</section>
     </>
   );
@@ -1001,7 +1003,7 @@ function Formats({ moduleId, formats, notify, onSelectFormat }) {
         {formats.length ? <Table headers={["Formato", "Frecuencia", "Campos", "Acciones"]}>
           {formats.map((format) => <tr key={format.id}><td>{format.name}</td><td>{format.freq}</td><td>{format.fields.map((field) => field.n).join(", ")}</td>
             <td className="action-cell"><button onClick={() => onSelectFormat(format.id)}>Registrar</button><button onClick={() => edit(format)}>Editar</button><button className="danger-button" onClick={() => {
-              if (window.confirm("¿Eliminar formato? Los registros existentes se conservarán.")) notify(() => api(`/modules/${moduleId}/formats/${format.id}`, { method: "DELETE" }), "Formato eliminado.");
+              requestConfirm({ title: `Eliminar ${format.name}`, message: "Los registros existentes se conservarán, pero el formato dejará de estar disponible." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/formats/${format.id}`, { method: "DELETE" }), "Formato eliminado."));
             }}>Eliminar</button></td></tr>)}
         </Table> : <Empty>Crea tu primer formato para empezar.</Empty>}</section>
     </>
@@ -1169,7 +1171,7 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
             <td>{record.date}</td><td>{record.resp || "—"}</td>{bulkMode === "none" ? format.fields.map((field) => <td key={field.n} className={record.devs.some((item) => item.startsWith(`${field.n}:`)) ? "bad-value" : ""}>{record.vals[field.n] ?? ""}</td>) : <td><BulkReviewDetails bulk={record.vals?.__bulk} /></td>}
             <td>{record.obs}</td><td><StatusTag bad={record.devs.length > 0}>{record.devs.length ? "Desviación" : "OK"}</StatusTag></td>
             <td><button className="danger-button" onClick={() => {
-              if (window.confirm("¿Eliminar este registro?")) notify(() => api(`/modules/${moduleId}/records/${record.id}`, { method: "DELETE" }), "Registro eliminado.");
+              requestConfirm({ title: "Eliminar registro", message: `Se eliminará el registro del ${record.date}.`, detail: "Esta acción no se puede deshacer." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/records/${record.id}`, { method: "DELETE" }), "Registro eliminado."));
             }}>Eliminar</button></td>
           </tr>)}
         </Table> : <Empty>No hay registros para este formato y mes.</Empty>}</section>
@@ -1239,7 +1241,7 @@ function Schedules({ moduleId, schedules, notify, personnel }) {
     </form></section>
     <section className="card"><h2>Cronograma</h2><p className="hint">Ordenado de la fecha más próxima a la más lejana.</p>{orderedSchedules.length ? <Table headers={["Actividad", "Fecha", "Repetición", "Responsable", "Estado", ""]}>
       {orderedSchedules.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.date}</td><td>{item.rep === "Única" ? "Única" : `Cada ${item.rep} días`}</td><td>{item.resp || "—"}</td><td><StatusTag bad={!item.ok && item.date < TODAY}>{item.ok ? "Cumplida" : item.date < TODAY ? "Vencida" : "Pendiente"}</StatusTag></td>
-        <td className="action-cell">{!item.ok && <button onClick={() => notify(() => api(`/modules/${moduleId}/schedules/${item.id}/complete`, { method: "POST", body: JSON.stringify({}) }), "Actividad marcada como cumplida.")}>✓ Cumplir</button>}<button className="danger-button" onClick={() => notify(() => api(`/modules/${moduleId}/schedules/${item.id}`, { method: "DELETE" }), "Actividad eliminada.")}>Eliminar</button></td></tr>)}
+        <td className="action-cell">{!item.ok && <button onClick={() => notify(() => api(`/modules/${moduleId}/schedules/${item.id}/complete`, { method: "POST", body: JSON.stringify({}) }), "Actividad marcada como cumplida.")}>✓ Cumplir</button>}<button className="danger-button" onClick={() => requestConfirm({ title: "Eliminar actividad", message: `Se eliminará “${item.name}” del cronograma.` }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/schedules/${item.id}`, { method: "DELETE" }), "Actividad eliminada."))}>Eliminar</button></td></tr>)}
     </Table> : <Empty />}</section>
   </>;
 }
@@ -1302,7 +1304,7 @@ function Actions({ moduleId, actions, notify, personnel }) {
     <section className="card"><h2>Acciones</h2>{actions.length ? <Table headers={["Acción", "Responsable", "Límite", "Estado", "Seguimiento", ""]}>
       {actions.map((item) => <tr className={item.e !== "Cerrada" && item.due < TODAY ? "bad-row" : ""} key={item.id}><td>{item.desc}</td><td>{item.resp || "—"}</td><td>{item.due}</td><td><StatusTag bad={item.e !== "Cerrada"}>{item.e}</StatusTag></td><td>{item.e === "Cerrada" ? `${item.closedOn || ""} · ${item.closedBy || ""}` : item.actionPlan || "Pendiente de documentar"}</td><td className="action-cell">
         <button onClick={() => manage(item)}>{item.e === "Cerrada" ? "Ver / editar" : "Gestionar"}</button>
-        <button className="danger-button" onClick={() => notify(() => api(`/modules/${moduleId}/actions/${item.id}`, { method: "DELETE" }), "Acción eliminada.")}>Eliminar</button>
+        <button className="danger-button" onClick={() => requestConfirm({ title: "Eliminar acción correctiva", message: `Se eliminará “${item.desc}”.`, detail: "También se perderán sus evidencias asociadas." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/actions/${item.id}`, { method: "DELETE" }), "Acción eliminada."))}>Eliminar</button>
       </td></tr>)}
     </Table> : <Empty />}</section>
   </>;
@@ -1329,7 +1331,7 @@ function ActionEvidences({ moduleId, action, notify, onChange }) {
     } catch (error) { setFeedback(`No fue posible cargar la evidencia: ${error.message}`); }
   };
   const download = async (item) => { setFeedback(""); try { const result = await api(`/modules/${moduleId}/actions/${action.id}/evidences/${item.id}`); const link = document.createElement("a"); link.href = result.data; link.download = result.fileName; link.click(); } catch (error) { setFeedback(`No fue posible descargar la evidencia: ${error.message}`); } };
-  const remove = async (item) => { if (!window.confirm(`¿Eliminar la evidencia ${item.fileName}?`)) return; setFeedback(""); try { await api(`/modules/${moduleId}/actions/${action.id}/evidences/${item.id}`, { method: "DELETE" }); onChange((action.evidences || []).filter((row) => row.id !== item.id)); await notify(() => Promise.resolve(), "Evidencia eliminada."); } catch (error) { setFeedback(`No fue posible eliminar la evidencia: ${error.message}`); } };
+  const remove = async (item) => { if (!await requestConfirm({ title: "Eliminar evidencia", message: `Se eliminará “${item.fileName}”.`, detail: "El archivo adjunto no podrá recuperarse." })) return; setFeedback(""); try { await api(`/modules/${moduleId}/actions/${action.id}/evidences/${item.id}`, { method: "DELETE" }); onChange((action.evidences || []).filter((row) => row.id !== item.id)); await notify(() => Promise.resolve(), "Evidencia eliminada."); } catch (error) { setFeedback(`No fue posible eliminar la evidencia: ${error.message}`); } };
   return <div className="wide-field evidence-panel"><h3>Archivos y fotografías</h3>{(action.evidences || []).map((item) => <div className="evidence-row" key={item.id}><div><strong>{item.type} · {item.fileName}</strong><small>{item.description}</small></div><button type="button" onClick={() => download(item)}>Ver / descargar</button><button type="button" className="danger-button" onClick={() => remove(item)}>Eliminar</button></div>)}
     <div className="evidence-upload"><label>Tipo<select value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}>{["Documento", "Fotografía", "Registro", "Orden de trabajo", "Otro"].map((type) => <option key={type}>{type}</option>)}</select></label><label>Descripción<input value={draft.description} maxLength="500" onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label><label>Archivo o fotografía<input type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" onChange={(e) => setDraft({ ...draft, file: e.target.files[0] || null })} /></label><button type="button" onClick={upload}>Adjuntar evidencia</button></div>{feedback && <p className="message error" role="alert">{feedback}</p>}
   </div>;
@@ -1454,7 +1456,7 @@ function UserManagement({ currentUser }) {
   const toggleStatus = async (user) => {
     const active = !user.active;
     const verb = active ? "activar" : "desactivar";
-    if (!window.confirm(`¿Deseas ${verb} la cuenta de ${user.name} (${user.username})?`)) return;
+    if (!await requestConfirm({ title: `${nextActive ? "Activar" : "Desactivar"} cuenta`, message: `¿Deseas ${verb} la cuenta de ${user.name} (${user.username})?`, confirmText: nextActive ? "Sí, activar" : "Sí, desactivar" })) return;
     setError("");
     setNotice("");
     try {

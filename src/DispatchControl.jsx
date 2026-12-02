@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { requestConfirm } from "./ConfirmDialog.jsx";
 
 const money = (value) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(Number(value || 0));
 const newKey = () => `${Date.now()}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -65,7 +66,7 @@ function DispatchDesk({ api, products, setError, done }) {
     </section>
     <section className="card order-card"><h2>Pedido actual</h2><label>Cliente (opcional)<input value={customerName} maxLength="160" onChange={(event) => setCustomerName(event.target.value)} placeholder="Mostrador" /></label>
       <div className="cart-list">{cart.length ? cart.map((item) => <div className="cart-row" key={item.presentation.id}><div><strong>{item.product.name}</strong><small>{item.presentation.name} · {money(price(item.presentation))}</small></div><div className="quantity"><button onClick={() => quantity(item.presentation.id, item.quantity - 1)}>−</button><input aria-label={`Cantidad de ${item.product.name}`} type="number" min="0" max="10000" value={item.quantity} onChange={(event) => quantity(item.presentation.id, event.target.value)} /><button onClick={() => quantity(item.presentation.id, item.quantity + 1)}>+</button></div><b>{money(Number(price(item.presentation)) * item.quantity)}</b></div>) : <p className="empty">Selecciona una presentación para agregarla.</p>}</div>
-      <div className="order-total">Total <strong>{money(total)}</strong></div><div className="order-actions no-print"><button className="primary" onClick={() => register(false)}>Registrar salida</button><button onClick={() => register(true)}>Registrar e imprimir</button><button className="danger-button" onClick={() => setCart([])}>Vaciar</button></div>
+      <div className="order-total">Total <strong>{money(total)}</strong></div><div className="order-actions no-print"><button className="primary" onClick={() => register(false)}>Registrar salida</button><button onClick={() => register(true)}>Registrar e imprimir</button><button className="danger-button" disabled={!cart.length} onClick={async () => { if (await requestConfirm({ title: "Vaciar pedido", message: "Se quitarán todos los productos del pedido actual.", confirmText: "Sí, vaciar" })) setCart([]); }}>Vaciar</button></div>
     </section>
   </div>;
 }
@@ -95,7 +96,7 @@ function DispatchProducts({ api, products, setError, done }) {
   const [search, setSearch] = useState("");
   const filtered = products.filter((product) => product.name.toLocaleLowerCase("es").includes(search.toLocaleLowerCase("es")));
   const remove = async (product) => {
-    if (!window.confirm(`¿Desactivar ${product.name}? El historial de salidas se conservará.`)) return;
+    if (!await requestConfirm({ title: "Desactivar producto", message: `¿Deseas desactivar “${product.name}”?`, detail: "El historial de salidas se conservará.", confirmText: "Sí, desactivar" })) return;
     try { await api(`/dispatch-products/${product.id}`, { method: "DELETE" }); done("Producto desactivado correctamente."); }
     catch (error) { setError(error.message); }
   };
@@ -112,7 +113,11 @@ function ProductModal({ product, readOnly, api, onClose, setError, done }) {
   const [saving, setSaving] = useState(false); const [feedback, setFeedback] = useState("");
   useEffect(() => { const close = (event) => event.key === "Escape" && !saving && onClose(); window.addEventListener("keydown", close); return () => window.removeEventListener("keydown", close); }, [onClose, saving]);
   const updatePresentation = (index, values) => setDraft((current) => ({ ...current, presentations: current.presentations.map((item, itemIndex) => itemIndex === index ? { ...item, ...values } : item) }));
-  const removePresentation = (index) => setDraft((current) => ({ ...current, presentations: current.presentations.map((item, itemIndex) => itemIndex === index ? { ...item, _deleted: true } : item) }));
+  const removePresentation = async (index) => {
+    const item = draft.presentations[index];
+    if (!await requestConfirm({ title: "Quitar presentación", message: `Se quitará “${item.name || "Presentación sin nombre"}” del producto.`, confirmText: "Sí, quitar" })) return;
+    setDraft((current) => ({ ...current, presentations: current.presentations.map((row, itemIndex) => itemIndex === index ? { ...row, _deleted: true } : row) }));
+  };
   const save = async (event) => {
     event.preventDefault(); setFeedback(""); setError("");
     const activeRows = draft.presentations.filter((item) => !item._deleted);
