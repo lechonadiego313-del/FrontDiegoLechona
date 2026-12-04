@@ -277,6 +277,7 @@ export default function App() {
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [editingUser, setEditingUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [programLoading, setProgramLoading] = useState(false);
   const [reportLoading, setReportLoading] = useState(true);
@@ -355,7 +356,7 @@ export default function App() {
     let active = true;
     const controller = new AbortController();
     setReportLoading(true);
-    api(`/reports?month=${encodeURIComponent(month)}${!["dash", "mae", "bk", "users", "dispatch-control"].includes(view) ? `&module=${encodeURIComponent(moduleId)}` : ""}`, { signal: controller.signal })
+    api(`/reports?month=${encodeURIComponent(month)}${view === "dash" ? "&history=1" : ""}${!["dash", "mae", "bk", "users", "dispatch-control"].includes(view) ? `&module=${encodeURIComponent(moduleId)}` : ""}`, { signal: controller.signal })
       .then((result) => { if (active) setReport(result); })
       .catch((reason) => { if (active && reason.name !== "AbortError") setError(reason.message); })
       .finally(() => { if (active) setReportLoading(false); });
@@ -585,11 +586,11 @@ function Login({ onLogin }) {
   );
 }
 
-function Stats({ totals }) {
+function Stats({ totals, historical = false }) {
   if (!totals) return <div className="card muted">Cargando indicadores…</div>;
   return (
     <div className="stats-grid">
-      <div className="stat"><strong>{totals.records}</strong><span>Registros del mes</span></div>
+      <div className="stat"><strong>{totals.records}</strong><span>{historical ? "Registros históricos" : "Registros del mes"}</span></div>
       <div className="stat danger"><strong>{totals.deviations}</strong><span>Desviaciones</span></div>
       <div className="stat"><strong>{totals.conformity}%</strong><span>Conformidad</span></div>
       <div className="stat danger"><strong>{totals.openActions}</strong><span>Acciones abiertas</span></div>
@@ -637,10 +638,10 @@ function Dashboard({ data, report, month, loading, onPrint }) {
     : [];
   return (
     <>
-      <Stats totals={report?.totals} />
+      <Stats totals={report?.totals} historical />
       <div className="dashboard-panels">
         <div className="card">
-          <div className="section-heading"><div><h2>Registros por programa</h2><p>Actividad registrada en {month}</p></div></div>
+          <div className="section-heading"><div><h2>Registros por programa</h2><p>Histórico acumulado de todos los meses</p></div></div>
           <div className="program-bars">
             {bars.map((item) => (
               <div className="bar-row" key={item.id}>
@@ -661,7 +662,7 @@ function Dashboard({ data, report, month, loading, onPrint }) {
           </> : <Empty>No hay campos numéricos en los formatos.</Empty>}
         </div>
       </div>
-      <div className="card"><h2>Alertas del mes</h2><AlertList alerts={report?.alerts} /></div>
+      <div className="card"><h2>Alertas vigentes</h2><AlertList alerts={report?.alerts} /></div>
       <div className="card no-print action-row">
         <button className="primary" onClick={onPrint}>Imprimir / guardar informe en PDF</button>
         <button onClick={() => exportReportCsv(report, month)}>Descargar informe general CSV</button>
@@ -698,6 +699,7 @@ function Masters({ data, notify, setError }) {
   const [personnelCargo, setPersonnelCargo] = useState("");
   const [supplierConfig, setSupplierConfig] = useState({ classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "" });
   const [editingSupplier, setEditingSupplier] = useState(null);
+  const [masterFiles, setMasterFiles] = useState({ technicalSheet: null, serviceHistory: null });
   const name = MASTER_NAMES[category];
   const masters = data.masters || emptyMasters();
   const items = masters[category] || [];
@@ -713,6 +715,7 @@ function Masters({ data, notify, setError }) {
     setPersonnelCargo("");
     setSupplierConfig({ classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "" });
     setEditingSupplier(null);
+    setMasterFiles({ technicalSheet: null, serviceHistory: null });
     setError("");
   };
 
@@ -733,7 +736,7 @@ function Masters({ data, notify, setError }) {
     const saved = await notify(
       () => api(`/masters/${category}`, {
         method: "POST",
-        body: JSON.stringify({ value: normalizedValue, ...(category === "equipos" ? { config: equipmentConfig } : category === "personal" ? { config: { cargo: personnelCargo } } : category === "proveedores" ? { config: supplierConfig } : {}) }),
+        body: JSON.stringify({ value: normalizedValue, ...(category === "equipos" ? { config: { ...equipmentConfig, ...masterFiles } } : category === "productos" ? { config: { technicalSheet: masterFiles.technicalSheet } } : category === "personal" ? { config: { cargo: personnelCargo } } : category === "proveedores" ? { config: supplierConfig } : {}) }),
       }),
       `Se agregó el elemento a ${name.toLocaleLowerCase("es")}.`,
       "bootstrap",
@@ -749,11 +752,26 @@ function Masters({ data, notify, setError }) {
     const max = window.prompt("Temperatura máxima permitida (°C)", item.config?.max ?? "4");
     if (max === null) return;
     await notify(
-      () => api(`/masters/equipos/${item.id}`, { method: "PUT", body: JSON.stringify({ config: { type, min, max } }) }),
+      () => api(`/masters/equipos/${item.id}`, { method: "PUT", body: JSON.stringify({ config: { ...item.config, type, min, max } }) }),
       `Se actualizó el rango de “${item.value}”.`,
       "bootstrap",
     );
   };
+
+  const pdfInput = (key, label) => <label>{label}<input type="file" accept="application/pdf,.pdf" onChange={async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return setMasterFiles((current) => ({ ...current, [key]: null }));
+    if (file.type !== "application/pdf" || file.size > 1_500_000) { event.target.value = ""; return setError("El archivo debe ser un PDF de máximo 1,5 MB."); }
+    const data = await readFile(file);
+    setMasterFiles((current) => ({ ...current, [key]: { name: file.name, mime: file.type, data } }));
+  }} /></label>;
+
+  const updateMasterPdf = async (item, key, file) => {
+    if (file.type !== "application/pdf" || file.size > 1_500_000) return setError("El archivo debe ser un PDF de máximo 1,5 MB.");
+    const config = { ...(item.config || {}), [key]: { name: file.name, mime: file.type, data: await readFile(file) } };
+    await notify(() => api(`/masters/${category}/${item.id}`, { method: "PUT", body: JSON.stringify({ config }) }), "Adjunto guardado.", "bootstrap");
+  };
+  const downloadMasterPdf = (file) => { const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); };
 
   const saveSupplier = async (event) => {
     event.preventDefault();
@@ -803,7 +821,9 @@ function Masters({ data, notify, setError }) {
             </select></label>
             <label>Temperatura mínima (°C)<input required type="number" step="any" value={equipmentConfig.min} onChange={(event) => setEquipmentConfig({ ...equipmentConfig, min: event.target.value })} /></label>
             <label>Temperatura máxima (°C)<input required type="number" step="any" value={equipmentConfig.max} onChange={(event) => setEquipmentConfig({ ...equipmentConfig, max: event.target.value })} /></label>
+            {pdfInput("technicalSheet", "Ficha técnica PDF")}{pdfInput("serviceHistory", "Hoja de vida PDF")}
           </>}
+          {category === "productos" && pdfInput("technicalSheet", "Ficha técnica PDF")}
           {category === "personal" && <label>Cargo<input required value={personnelCargo} maxLength="120" onChange={(event) => setPersonnelCargo(event.target.value)} placeholder="Cargo o función" /></label>}
           {category === "proveedores" && <>
             <label>Clasificación<select value={supplierConfig.classification} onChange={(event) => setSupplierConfig({ ...supplierConfig, classification: event.target.value })}><option>A</option><option>B</option><option>C</option><option>Crítico</option></select></label>
@@ -839,6 +859,10 @@ function Masters({ data, notify, setError }) {
                 {category !== "proveedores" && <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString("es-CO") : "—"}</td>}
                 <td>
                   {category === "equipos" && <button onClick={() => configureEquipment(item)}>Configurar</button>}
+                  {(category === "productos" || category === "equipos") && <label className="button-like">{item.config?.technicalSheet ? "Cambiar ficha" : "Adjuntar ficha"}<input hidden type="file" accept="application/pdf,.pdf" onChange={(e) => e.target.files?.[0] && updateMasterPdf(item, "technicalSheet", e.target.files[0])} /></label>}
+                  {item.config?.technicalSheet && <button onClick={() => downloadMasterPdf(item.config.technicalSheet)}>Ver ficha</button>}
+                  {category === "equipos" && <label className="button-like">{item.config?.serviceHistory ? "Cambiar hoja de vida" : "Adjuntar hoja de vida"}<input hidden type="file" accept="application/pdf,.pdf" onChange={(e) => e.target.files?.[0] && updateMasterPdf(item, "serviceHistory", e.target.files[0])} /></label>}
+                  {category === "equipos" && item.config?.serviceHistory && <button onClick={() => downloadMasterPdf(item.config.serviceHistory)}>Ver hoja de vida</button>}
                   {category === "proveedores" && <button onClick={() => setEditingSupplier({ ...item, config: { classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "", ...(item.config || {}) } })}>Ficha / actualizar</button>}
                   <button className="danger-button" onClick={() => removeItem(item)}>Eliminar</button>
                 </td>
@@ -979,6 +1003,9 @@ function Formats({ moduleId, formats, notify, onSelectFormat }) {
           <label>Modo de diligenciamiento<select value={editing.config?.bulkMode || "none"} onChange={(e) => setEditing({ ...editing, config: { ...(editing.config || {}), bulkMode: e.target.value, defaultResult: e.target.value === "surfaces" ? "Cumple" : "" } })}>
             <option value="none">Registro normal</option><option value="personnel">Varias personas</option><option value="surfaces">Todas las superficies</option>
           </select></label>
+          <label>Adjunto de soporte<select value={editing.config?.allowAttachment ? "yes" : "no"} onChange={(e) => setEditing({ ...editing, config: { ...(editing.config || {}), allowAttachment: e.target.value === "yes" } })}>
+            <option value="no">No permitir adjunto</option><option value="yes">Permitir PDF adjunto</option>
+          </select></label>
           {editing.config?.bulkMode === "surfaces" && <label>Resultado inicial<select value={editing.config.defaultResult || "Cumple"} onChange={(e) => setEditing({ ...editing, config: { ...editing.config, defaultResult: e.target.value } })}><option>Cumple</option><option>No cumple</option></select></label>}
         </div>
         {editing.config?.bulkMode === "personnel" && <p className="hint">Los campos “Cumple / No cumple” serán los criterios que se repetirán para cada persona seleccionada.</p>}
@@ -1021,6 +1048,7 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
   const [historyError, setHistoryError] = useState("");
   const [trendRecords, setTrendRecords] = useState([]);
   const [trendsLoading, setTrendsLoading] = useState(false);
+  const [attachment, setAttachment] = useState(null);
   useEffect(() => {
     if (preferredFormatId && program.formats.some((format) => format.id === preferredFormatId)) {
       setFormatId(preferredFormatId);
@@ -1114,9 +1142,9 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
     const recordValues = bulkValue ? { ...values, __bulk: bulkValue } : values;
     const saved = await notify(() => api(`/modules/${moduleId}/records`, {
       method: "POST",
-      body: JSON.stringify({ fmt: format.id, ...meta, month, vals: recordValues }),
+      body: JSON.stringify({ fmt: format.id, ...meta, month, vals: recordValues, attachment }),
     }), "Registro guardado.");
-    if (saved) { setValues({}); setBulkResults({}); setMeta({ date: dateForMonth(month), resp: "", obs: "" }); }
+    if (saved) { setValues({}); setBulkResults({}); setAttachment(null); setMeta({ date: dateForMonth(month), resp: "", obs: "" }); }
   };
   if (!program.formats.length) return <section className="card"><Empty>Crea primero un formato en la pestaña Formatos.</Empty></section>;
   return (
@@ -1137,6 +1165,12 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
           {bulkMode === "personnel" && <PersonnelReviewMatrix personnel={bulkMasters} criteria={criteria} results={bulkResults} onChange={setBulkResults} />}
           {bulkMode === "surfaces" && <SurfaceReviewMatrix surfaces={bulkMasters} results={bulkResults} defaultResult={format.config?.defaultResult || "Cumple"} onChange={setBulkResults} />}
           <label className="wide-field">Observaciones<input value={meta.obs} onChange={(e) => setMeta({ ...meta, obs: e.target.value })} /></label>
+          {format.config?.allowAttachment && <label className="wide-field">Adjunto / soporte PDF (máx. 1,5 MB)<input type="file" accept="application/pdf,.pdf" onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return setAttachment(null);
+            if (file.type !== "application/pdf" || file.size > 1_500_000) { e.target.value = ""; return setHistoryError("El adjunto debe ser un PDF de máximo 1,5 MB."); }
+            setAttachment({ name: file.name, mime: file.type, data: await readFile(file) });
+          }} /></label>}
           <button className="primary">Guardar registro</button>
         </form>}
       </section>
@@ -1170,7 +1204,7 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
           {rows.map((record) => <tr key={record.id} className={record.devs.length ? "bad-row" : ""}>
             <td>{record.date}</td><td>{record.resp || "—"}</td>{bulkMode === "none" ? format.fields.map((field) => <td key={field.n} className={record.devs.some((item) => item.startsWith(`${field.n}:`)) ? "bad-value" : ""}>{record.vals[field.n] ?? ""}</td>) : <td><BulkReviewDetails bulk={record.vals?.__bulk} /></td>}
             <td>{record.obs}</td><td><StatusTag bad={record.devs.length > 0}>{record.devs.length ? "Desviación" : "OK"}</StatusTag></td>
-            <td><button className="danger-button" onClick={() => {
+            <td>{record.attachmentName && <button onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachment`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>Descargar soporte</button>}<button className="danger-button" onClick={() => {
               requestConfirm({ title: "Eliminar registro", message: `Se eliminará el registro del ${record.date}.`, detail: "Esta acción no se puede deshacer." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/records/${record.id}`, { method: "DELETE" }), "Registro eliminado."));
             }}>Eliminar</button></td>
           </tr>)}
@@ -1456,7 +1490,7 @@ function UserManagement({ currentUser }) {
   const toggleStatus = async (user) => {
     const active = !user.active;
     const verb = active ? "activar" : "desactivar";
-    if (!await requestConfirm({ title: `${nextActive ? "Activar" : "Desactivar"} cuenta`, message: `¿Deseas ${verb} la cuenta de ${user.name} (${user.username})?`, confirmText: nextActive ? "Sí, activar" : "Sí, desactivar" })) return;
+    if (!await requestConfirm({ title: `${active ? "Activar" : "Desactivar"} cuenta`, message: `¿Deseas ${verb} la cuenta de ${user.name} (${user.username})?`, confirmText: active ? "Sí, activar" : "Sí, desactivar" })) return;
     setError("");
     setNotice("");
     try {
@@ -1469,6 +1503,16 @@ function UserManagement({ currentUser }) {
     } catch (reason) {
       setError(reason.message);
     }
+  };
+
+  const saveUser = async (event) => {
+    event.preventDefault(); setSaving(true); setError("");
+    try { await api(`/auth/users/${editingUser.id}`, { method: "PUT", body: JSON.stringify(editingUser) }); setEditingUser(null); setNotice("Cuenta actualizada."); await loadUsers(); }
+    catch (reason) { setError(reason.message); } finally { setSaving(false); }
+  };
+  const deleteUser = async (user) => {
+    if (!await requestConfirm({ title: "Eliminar cuenta", message: `Se eliminará la cuenta de ${user.name} (${user.username}).`, detail: "Esta acción no se puede deshacer.", confirmText: "Sí, eliminar" })) return;
+    try { await api(`/auth/users/${user.id}`, { method: "DELETE" }); setNotice("Cuenta eliminada."); await loadUsers(); } catch (reason) { setError(reason.message); }
   };
 
   const roleName = (role) => ({
@@ -1505,6 +1549,14 @@ function UserManagement({ currentUser }) {
         <p className="hint">Mínimo 12 caracteres. El sistema no tiene registro público.</p>
       </section>
 
+      {editingUser && <section className="card"><h2>Editar cuenta</h2><form className="form-grid" onSubmit={saveUser}>
+        <label>Usuario<input required value={editingUser.username} onChange={(e) => setEditingUser({ ...editingUser, username: e.target.value })} /></label>
+        <label>Nombre<input required value={editingUser.name} onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })} /></label>
+        <label>Nueva contraseña (opcional)<input type="password" minLength={12} value={editingUser.password || ""} onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })} /></label>
+        <label>Rol<select disabled={!isSuper} value={editingUser.role} onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}><option value="user">Usuario</option>{isSuper && <><option value="user_admin">Administrador de usuarios</option><option value="super">Super administrador</option></>}</select></label>
+        <div className="action-row"><button className="primary" disabled={saving}>Guardar cambios</button><button type="button" onClick={() => setEditingUser(null)}>Cancelar</button></div>
+      </form></section>}
+
       <section className="card">
         <div className="users-heading">
           <div><h2>Cuentas del sistema</h2><p className="hint">Solo se muestran datos de la cuenta, nunca las contraseñas.</p></div>
@@ -1522,6 +1574,7 @@ function UserManagement({ currentUser }) {
                 <td><StatusTag bad={!user.active}>{user.active ? "Activa" : "Desactivada"}</StatusTag></td>
                 <td>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString("es-CO") : "Nunca"}</td>
                 <td>
+                  <button disabled={!isSuper && user.role !== "user"} onClick={() => setEditingUser({ ...user, password: "" })}>Editar</button>
                   <button
                     disabled={user.id === currentUser.id || (!isSuper && user.role !== "user")}
                     title={user.id === currentUser.id ? "No puedes desactivar tu propia cuenta" : ""}
@@ -1529,6 +1582,7 @@ function UserManagement({ currentUser }) {
                   >
                     {user.active ? "Desactivar" : "Activar"}
                   </button>
+                  <button className="danger-button" disabled={user.id === currentUser.id || (!isSuper && user.role !== "user")} onClick={() => deleteUser(user)}>Eliminar</button>
                 </td>
               </tr>
             ))}
