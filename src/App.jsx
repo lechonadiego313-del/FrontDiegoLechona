@@ -277,7 +277,6 @@ export default function App() {
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [editingUser, setEditingUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [programLoading, setProgramLoading] = useState(false);
   const [reportLoading, setReportLoading] = useState(true);
@@ -1448,6 +1447,7 @@ function UserManagement({ currentUser }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [editingUser, setEditingUser] = useState(null);
   const isSuper = currentUser?.role === "super";
 
   const loadUsers = useCallback(async () => {
