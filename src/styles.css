@@ -1034,3 +1034,26 @@ input, select, textarea { max-width: 100%; }
   .confirm-actions { grid-column: 1; flex-direction: column-reverse; }
   .confirm-actions button { width: 100%; }
 }
+
+/* Nómina */
+.payroll-module { display: grid; gap: 16px; }
+.payroll-module > .tabs { margin-bottom: 0; }
+.payroll-mark-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.payroll-mark-grid button { min-height: 70px; color: #1769e8; border: 2px solid #a8c8ef; background: #f5f9ff; font-size: 15px; font-weight: 700; }
+.payroll-mark-grid button:hover:not(:disabled) { color: #fff; border-color: #1769e8; background: #1769e8; }
+.payroll-filters { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; }
+.payroll-person-form { margin-top: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.payroll-person-form .actions { align-self: end; }
+.payroll-module details { margin-top: 6px; max-width: 340px; }
+.payroll-module summary { color: #1769e8; cursor: pointer; }
+.payroll-module .button { display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; padding: 8px 12px; color: #324762; border: 1px solid #d8e3f0; border-radius: 8px; text-decoration: none; }
+.payroll-total { margin: 18px 0 0; color: #17304f; font-size: 21px; font-weight: 750; text-align: right; }
+
+@media (max-width: 850px) {
+  .payroll-filters, .payroll-person-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .payroll-mark-grid, .payroll-filters, .payroll-person-form { grid-template-columns: 1fr; }
+  .payroll-mark-grid button { min-height: 56px; }
+  .payroll-total { text-align: left; }
+}

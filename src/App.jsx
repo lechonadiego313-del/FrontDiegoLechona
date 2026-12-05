@@ -1,6 +1,7 @@
 import { Children, useCallback, useEffect, useState } from "react";
 import DispatchControl from "./DispatchControl.jsx";
 import ConfirmDialog, { requestConfirm } from "./ConfirmDialog.jsx";
+import Payroll from "./Payroll.jsx";
 
 const MASTER_NAMES = {
   productos: "Productos",
@@ -321,7 +322,7 @@ export default function App() {
 
   useEffect(() => { refresh(); }, [refresh, token]);
   useEffect(() => {
-    if (!token || !data || ["dash", "mae", "bk", "users", "dispatch-control"].includes(view)) return;
+    if (!token || !data || ["dash", "mae", "bk", "users", "dispatch-control", "payroll"].includes(view)) return;
     let active = true;
     const controller = new AbortController();
     const programKey = `${moduleId}:${month}`;
@@ -351,11 +352,11 @@ export default function App() {
     return () => window.removeEventListener("lechona:auth-expired", expireSession);
   }, []);
   useEffect(() => {
-    if (!dataLoaded) return;
+    if (!dataLoaded || view === "payroll") return;
     let active = true;
     const controller = new AbortController();
     setReportLoading(true);
-    api(`/reports?month=${encodeURIComponent(month)}${view === "dash" ? "&history=1" : ""}${!["dash", "mae", "bk", "users", "dispatch-control"].includes(view) ? `&module=${encodeURIComponent(moduleId)}` : ""}`, { signal: controller.signal })
+    api(`/reports?month=${encodeURIComponent(month)}${view === "dash" ? "&history=1" : ""}${!["dash", "mae", "bk", "users", "dispatch-control", "payroll"].includes(view) ? `&module=${encodeURIComponent(moduleId)}` : ""}`, { signal: controller.signal })
       .then((result) => { if (active) setReport(result); })
       .catch((reason) => { if (active && reason.name !== "AbortError") setError(reason.message); })
       .finally(() => { if (active) setReportLoading(false); });
@@ -425,7 +426,7 @@ export default function App() {
 
   const module = (data.modules || []).find((item) => item.id === moduleId);
   const program = programs[`${moduleId}:${month}`];
-  const isSpecialView = ["dash", "mae", "bk", "users", "dispatch-control"].includes(view);
+  const isSpecialView = ["dash", "mae", "bk", "users", "dispatch-control", "payroll"].includes(view);
   const canManageUsers = currentUser && ["super", "user_admin"].includes(currentUser.role);
   const currentMonthReport = report;
 
@@ -448,6 +449,8 @@ export default function App() {
         ))}
         <div className="nav-label">Control de salidas</div>
         <button className={`nav-item ${view === "dispatch-control" ? "active" : ""}`} onClick={() => openSpecialView("dispatch-control")}><span className="nav-icon">DV</span><span>Despacho y ventas</span></button>
+        <div className="nav-label">Talento humano</div>
+        <button className={`nav-item ${view === "payroll" ? "active" : ""}`} onClick={() => openSpecialView("payroll")}><span className="nav-icon">NO</span><span>Nómina</span></button>
         <div className="nav-label">Administración</div>
         <button className={`nav-item ${view === "mae" ? "active" : ""}`} onClick={() => openSpecialView("mae")}><span className="nav-icon">MA</span><span>Maestros</span></button>
         {/* <button className={`nav-item ${view === "bk" ? "active" : ""}`} onClick={() => setView("bk")}>Backup / Datos</button> */}
@@ -468,7 +471,7 @@ export default function App() {
           </button>
           <div className="topbar-title">
             <span className="eyebrow">GESTIÓN DE CALIDAD E INOCUIDAD</span>
-            <h1>{view === "dash" ? "Dashboard" : view === "mae" ? "Maestros" : view === "bk" ? "Backup / Datos" : view === "users" ? "Usuarios" : view === "dispatch-control" ? "Control de salidas" : module?.name}</h1>
+            <h1>{view === "dash" ? "Dashboard" : view === "mae" ? "Maestros" : view === "bk" ? "Backup / Datos" : view === "users" ? "Usuarios" : view === "dispatch-control" ? "Control de salidas" : view === "payroll" ? "Nómina" : module?.name}</h1>
           </div>
           <div className="topbar-actions">
           {!isSpecialView && (
@@ -492,6 +495,7 @@ export default function App() {
         {view === "bk" && <Backup lastBackup={data.lastBackup} month={month} notify={notify} />}
         {view === "users" && canManageUsers && <UserManagement currentUser={currentUser} />}
         {view === "dispatch-control" && <DispatchControl api={api} currentUser={currentUser} setError={setError} setNotice={setNotice} />}
+        {view === "payroll" && <Payroll api={api} currentUser={currentUser} setError={setError} setNotice={setNotice} />}
         {!isSpecialView && !program && (programLoading
           ? <ModuleLoading />
           : <section className="card module-load-error">
