@@ -2,6 +2,10 @@ import { Children, useCallback, useEffect, useState } from "react";
 import DispatchControl from "./DispatchControl.jsx";
 import ConfirmDialog, { requestConfirm } from "./ConfirmDialog.jsx";
 import Payroll from "./Payroll.jsx";
+import AccessGroups, { AccessGroupField } from "./AccessGroups.jsx";
+
+const SPECIAL_VIEWS = new Set(["dash", "mae", "bk", "users", "dispatch-control", "payroll"]);
+const EMPTY_ACCOUNT = { username: "", name: "", password: "", role: "user", accessGroupId: null };
 
 const MASTER_NAMES = {
   productos: "Productos",
@@ -160,6 +164,9 @@ async function performApiRequest(path, options, method) {
       clearApiCache();
       window.dispatchEvent(new Event("lechona:auth-expired"));
     }
+    if (response.status === 403 && body.code === "MODULE_ACCESS_DENIED") {
+      window.dispatchEvent(new Event("lechona:access-changed"));
+    }
     throw new Error(body.error || `La API respondió ${response.status}.`);
   }
   return response.status === 204 ? null : response.json();
@@ -269,9 +276,7 @@ export default function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem("lechona_access_token") || "");
   const [data, setData] = useState(null);
   const [programs, setPrograms] = useState({});
-  const [currentUser, setCurrentUser] = useState(null);
-  const [view, setView] = useState("dash");
-  const [moduleId, setModuleId] = useState("agua");
+  const [requestedView, setView] = useState("dash");
   const [tab, setTab] = useState("res");
   const [month, setMonth] = useState(DEFAULT_MONTH);
   const [preferredFormatId, setPreferredFormatId] = useState("");
@@ -298,31 +303,74 @@ export default function App() {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [mobileNavOpen]);
-  const dataLoaded = Boolean(data);
+  const currentUser = data?.user;
+  const canManageUsers = ["super", "user_admin"].includes(currentUser?.role);
+  const hasModule = (id) => currentUser?.moduleIds?.includes(id) ?? false;
+  const view = requestedView === "users"
+    ? (canManageUsers ? requestedView : "dash")
+    : (hasModule(requestedView) ? requestedView : "dash");
+  const moduleId = view;
+  const isSpecialView = SPECIAL_VIEWS.has(view);
+
   const refresh = useCallback(async () => {
-    if (!sessionStorage.getItem("lechona_access_token")) {
-      setData(null);
-      setPrograms({});
-      setCurrentUser(null);
+    const activeToken = sessionStorage.getItem("lechona_access_token");
+    if (!activeToken) {
       setLoading(false);
       return;
     }
     setLoading(true);
     setError("");
     try {
-      const [bootstrap, user] = await Promise.all([api("/bootstrap"), api("/auth/me")]);
-      setData(normalizeBootstrap(bootstrap));
-      setCurrentUser(user);
+      const bootstrap = await api("/bootstrap");
+      if (sessionStorage.getItem("lechona_access_token") === activeToken) setData(normalizeBootstrap(bootstrap));
     } catch (reason) {
-      setError(reason.message);
+      if (sessionStorage.getItem("lechona_access_token") === activeToken) setError(reason.message);
     } finally {
-      setLoading(false);
+      if (sessionStorage.getItem("lechona_access_token") === activeToken) setLoading(false);
     }
   }, []);
 
   useEffect(() => { refresh(); }, [refresh, token]);
   useEffect(() => {
-    if (!token || !data || ["dash", "mae", "bk", "users", "dispatch-control", "payroll"].includes(view)) return;
+    if (!token || !currentUser) return;
+    const controller = new AbortController();
+    let checking = false;
+    const checkAccess = async () => {
+      if (checking || controller.signal.aborted) return;
+      checking = true;
+      try {
+        const user = await api("/auth/me", { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (user.role !== currentUser.role || user.accessGroupId !== currentUser.accessGroupId ||
+            user.moduleIds.length !== currentUser.moduleIds.length ||
+            user.moduleIds.some((id) => !currentUser.moduleIds.includes(id))) {
+          clearApiCache();
+          setData(null);
+          setPrograms({});
+          setReport(null);
+          setView("dash");
+          await refresh();
+        }
+      } catch {
+        // Session expiry is handled by the shared API client. A later check retries network failures.
+      } finally {
+        checking = false;
+      }
+    };
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") checkAccess();
+    }, 30_000);
+    window.addEventListener("focus", checkAccess);
+    window.addEventListener("lechona:access-changed", checkAccess);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("focus", checkAccess);
+      window.removeEventListener("lechona:access-changed", checkAccess);
+    };
+  }, [currentUser, refresh, token]);
+  useEffect(() => {
+    if (!token || !data || isSpecialView) return;
     let active = true;
     const controller = new AbortController();
     const programKey = `${moduleId}:${month}`;
@@ -338,7 +386,7 @@ export default function App() {
         if (active) setProgramLoading(false);
       });
     return () => { active = false; controller.abort(); };
-  }, [token, data, moduleId, month, view, moduleRefresh]);
+  }, [token, data, moduleId, month, isSpecialView, moduleRefresh]);
   useEffect(() => {
     const expireSession = () => {
       clearApiCache();
@@ -346,22 +394,24 @@ export default function App() {
       setToken("");
       setData(null);
       setPrograms({});
-      setCurrentUser(null);
+      setReport(null);
+      setView("dash");
     };
     window.addEventListener("lechona:auth-expired", expireSession);
     return () => window.removeEventListener("lechona:auth-expired", expireSession);
   }, []);
   useEffect(() => {
-    if (!dataLoaded || view === "payroll") return;
+    if (!data?.modules.length || (isSpecialView && view !== "dash")) return;
     let active = true;
     const controller = new AbortController();
     setReportLoading(true);
-    api(`/reports?month=${encodeURIComponent(month)}${view === "dash" ? "&history=1" : ""}${!["dash", "mae", "bk", "users", "dispatch-control", "payroll"].includes(view) ? `&module=${encodeURIComponent(moduleId)}` : ""}`, { signal: controller.signal })
+    setReport(null);
+    api(`/reports?month=${encodeURIComponent(month)}${view === "dash" ? "&history=1" : `&module=${encodeURIComponent(moduleId)}`}`, { signal: controller.signal })
       .then((result) => { if (active) setReport(result); })
       .catch((reason) => { if (active && reason.name !== "AbortError") setError(reason.message); })
       .finally(() => { if (active) setReportLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [dataLoaded, month, moduleId, view, moduleRefresh]);
+  }, [data, isSpecialView, month, moduleId, view, moduleRefresh]);
 
   const notify = useCallback(async (operation, successMessage, refreshScope = "module") => {
     setError("");
@@ -371,6 +421,8 @@ export default function App() {
       if (successMessage) setNotice(successMessage);
       if (refreshScope === "bootstrap") {
         const bootstrap = await api("/bootstrap");
+        setReport(null);
+        setPrograms({});
         setData(normalizeBootstrap(bootstrap));
       } else {
         setModuleRefresh((value) => value + 1);
@@ -384,7 +436,6 @@ export default function App() {
 
   const openModule = (id) => {
     setProgramLoading(!programs[`${id}:${month}`]);
-    setModuleId(id);
     setView(id);
     setTab("res");
     setMobileNavOpen(false);
@@ -406,7 +457,7 @@ export default function App() {
     setToken("");
     setData(null);
     setPrograms({});
-    setCurrentUser(null);
+    setReport(null);
     setView("dash");
     setError("");
     setNotice("");
@@ -426,8 +477,6 @@ export default function App() {
 
   const module = (data.modules || []).find((item) => item.id === moduleId);
   const program = programs[`${moduleId}:${month}`];
-  const isSpecialView = ["dash", "mae", "bk", "users", "dispatch-control", "payroll"].includes(view);
-  const canManageUsers = currentUser && ["super", "user_admin"].includes(currentUser.role);
   const currentMonthReport = report;
 
   return (
@@ -441,19 +490,23 @@ export default function App() {
           <span>Sistema de gestión</span>
         </div>
         <button className={`nav-item ${view === "dash" ? "active" : ""}`} onClick={() => openSpecialView("dash")}><span className="nav-icon">IN</span><span>Inicio</span></button>
-        <div className="nav-label">Programas</div>
+        {data.modules.length > 0 && <div className="nav-label">Programas</div>}
         {(data.modules || []).map((item) => (
           <button key={item.id} className={`nav-item ${view === item.id ? "active" : ""}`} onClick={() => openModule(item.id)}>
             <span className="nav-icon">{MODULE_ICONS[item.id] || item.name.slice(0, 2).toUpperCase()}</span><span>{item.name}</span>
           </button>
         ))}
-        <div className="nav-label">Control de salidas</div>
-        <button className={`nav-item ${view === "dispatch-control" ? "active" : ""}`} onClick={() => openSpecialView("dispatch-control")}><span className="nav-icon">DV</span><span>Despacho y ventas</span></button>
-        <div className="nav-label">Talento humano</div>
-        <button className={`nav-item ${view === "payroll" ? "active" : ""}`} onClick={() => openSpecialView("payroll")}><span className="nav-icon">NO</span><span>Nómina</span></button>
-        <div className="nav-label">Administración</div>
-        <button className={`nav-item ${view === "mae" ? "active" : ""}`} onClick={() => openSpecialView("mae")}><span className="nav-icon">MA</span><span>Maestros</span></button>
-        {/* <button className={`nav-item ${view === "bk" ? "active" : ""}`} onClick={() => setView("bk")}>Backup / Datos</button> */}
+        {hasModule("dispatch-control") && <>
+          <div className="nav-label">Control de salidas</div>
+          <button className={`nav-item ${view === "dispatch-control" ? "active" : ""}`} onClick={() => openSpecialView("dispatch-control")}><span className="nav-icon">DV</span><span>Despacho y ventas</span></button>
+        </>}
+        {hasModule("payroll") && <>
+          <div className="nav-label">Talento humano</div>
+          <button className={`nav-item ${view === "payroll" ? "active" : ""}`} onClick={() => openSpecialView("payroll")}><span className="nav-icon">NO</span><span>Nómina</span></button>
+        </>}
+        {(hasModule("mae") || hasModule("bk") || canManageUsers) && <div className="nav-label">Administración</div>}
+        {hasModule("mae") && <button className={`nav-item ${view === "mae" ? "active" : ""}`} onClick={() => openSpecialView("mae")}><span className="nav-icon">MA</span><span>Maestros</span></button>}
+        {hasModule("bk") && <button className={`nav-item ${view === "bk" ? "active" : ""}`} onClick={() => openSpecialView("bk")}><span className="nav-icon">BK</span><span>Backup / Datos</span></button>}
         {canManageUsers && <button className={`nav-item ${view === "users" ? "active" : ""}`} onClick={() => openSpecialView("users")}><span className="nav-icon">US</span><span>Usuarios</span></button>}
       </aside>
       {mobileNavOpen && <button type="button" className="mobile-nav-backdrop no-print" aria-label="Cerrar menú" onClick={() => setMobileNavOpen(false)} />}
@@ -490,12 +543,14 @@ export default function App() {
 
         {error && <div className="message error" role="alert">{error}<button onClick={() => setError("")}>Cerrar</button></div>}
         {notice && <div className="message success" role="status">{notice}<button onClick={() => setNotice("")}>Cerrar</button></div>}
-        {view === "dash" && <Dashboard data={data} report={currentMonthReport} month={month} loading={reportLoading} onPrint={() => window.print()} />}
+        {view === "dash" && (data.modules.length > 0
+          ? <Dashboard data={data} report={currentMonthReport} month={month} loading={reportLoading} onPrint={() => window.print()} />
+          : <section className="card"><p>{currentUser?.moduleIds.length ? "Selecciona un módulo en el menú." : "Tu cuenta está activa. Pide a un administrador que te asigne un grupo de acceso."}</p></section>)}
         {view === "mae" && <Masters data={data} notify={notify} setError={setError} />}
         {view === "bk" && <Backup lastBackup={data.lastBackup} month={month} notify={notify} />}
         {view === "users" && canManageUsers && <UserManagement currentUser={currentUser} />}
-        {view === "dispatch-control" && <DispatchControl api={api} currentUser={currentUser} setError={setError} setNotice={setNotice} />}
-        {view === "payroll" && <Payroll api={api} currentUser={currentUser} setError={setError} setNotice={setNotice} />}
+        {view === "dispatch-control" && <DispatchControl api={api} setError={setError} setNotice={setNotice} />}
+        {view === "payroll" && <Payroll api={api} setError={setError} setNotice={setNotice} />}
         {!isSpecialView && !program && (programLoading
           ? <ModuleLoading />
           : <section className="card module-load-error">
@@ -993,7 +1048,7 @@ function Formats({ moduleId, formats, notify, onSelectFormat }) {
     }
     const method = editing.id ? "PUT" : "POST";
     const url = `/modules/${moduleId}/formats${editing.id ? `/${editing.id}` : ""}`;
-    const saved = await notify(() => api(url, { method, body: JSON.stringify(editing) }), "Formato guardado.");
+    const saved = await notify(() => api(url, { method, body: JSON.stringify(editing) }), "Formato guardado.", "bootstrap");
     if (saved) setEditing(null);
   };
   return (
@@ -1033,7 +1088,7 @@ function Formats({ moduleId, formats, notify, onSelectFormat }) {
         {formats.length ? <Table headers={["Formato", "Frecuencia", "Campos", "Acciones"]}>
           {formats.map((format) => <tr key={format.id}><td>{format.name}</td><td>{format.freq}</td><td>{format.fields.map((field) => field.n).join(", ")}</td>
             <td className="action-cell"><button onClick={() => onSelectFormat(format.id)}>Registrar</button><button onClick={() => edit(format)}>Editar</button><button className="danger-button" onClick={() => {
-              requestConfirm({ title: `Eliminar ${format.name}`, message: "Los registros existentes se conservarán, pero el formato dejará de estar disponible." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/formats/${format.id}`, { method: "DELETE" }), "Formato eliminado."));
+              requestConfirm({ title: `Eliminar ${format.name}`, message: "Los registros existentes se conservarán, pero el formato dejará de estar disponible." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/formats/${format.id}`, { method: "DELETE" }), "Formato eliminado.", "bootstrap"));
             }}>Eliminar</button></td></tr>)}
         </Table> : <Empty>Crea tu primer formato para empezar.</Empty>}</section>
     </>
@@ -1445,7 +1500,12 @@ function Traceability() {
 
 function UserManagement({ currentUser }) {
   const [users, setUsers] = useState([]);
-  const [form, setForm] = useState({ username: "", name: "", password: "", role: "user" });
+  const [form, setForm] = useState(EMPTY_ACCOUNT);
+  const [access, setAccess] = useState(null);
+  const [accessError, setAccessError] = useState("");
+  const [accessRetry, setAccessRetry] = useState(0);
+  const groups = access?.groups || [];
+  const groupNames = new Map(groups.map(({ id, name }) => [id, name]));
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1467,8 +1527,17 @@ function UserManagement({ currentUser }) {
   }, []);
   useEffect(() => { loadUsers(); }, [loadUsers]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setAccessError("");
+    api("/auth/access-groups", { signal: controller.signal }).then(setAccess).catch((reason) => {
+      if (reason.name !== "AbortError") setAccessError(reason.message);
+    });
+    return () => controller.abort();
+  }, [accessRetry]);
+
   const filteredUsers = users.filter((user) =>
-    `${user.name} ${user.username} ${user.role}`.toLocaleLowerCase("es").includes(filter.trim().toLocaleLowerCase("es")),
+    `${user.name} ${user.username} ${user.role} ${groupNames.get(user.accessGroupId) || ""}`.toLocaleLowerCase("es").includes(filter.trim().toLocaleLowerCase("es")),
   );
 
   const createUser = async (event) => {
@@ -1482,7 +1551,7 @@ function UserManagement({ currentUser }) {
         body: JSON.stringify(form),
       });
       setNotice(`Cuenta “${created.username}” creada. Comparte la contraseña de forma segura.`);
-      setForm({ username: "", name: "", password: "", role: "user" });
+      setForm(EMPTY_ACCOUNT);
       await loadUsers();
     } catch (reason) {
       setError(reason.message);
@@ -1527,6 +1596,13 @@ function UserManagement({ currentUser }) {
 
   return (
     <>
+      {accessError && <div className="message error" role="alert">{accessError}<button onClick={() => setAccessRetry((attempt) => attempt + 1)}>Reintentar</button></div>}
+      {access && <AccessGroups api={api} groups={groups} modules={access.modules} onChange={(updatedGroups) => {
+        const exists = (id) => !id || updatedGroups.some((group) => group.id === id);
+        setAccess({ ...access, groups: updatedGroups });
+        setForm((account) => exists(account.accessGroupId) ? account : { ...account, accessGroupId: null });
+        setEditingUser((account) => !account || exists(account.accessGroupId) ? account : { ...account, accessGroupId: null });
+      }} />}
       <section className="card">
         <h2>Crear cuenta</h2>
         <p className="hint">Cada persona inicia sesión con su propio usuario. Las contraseñas se guardan cifradas como hash y no se pueden consultar después.</p>
@@ -1548,7 +1624,8 @@ function UserManagement({ currentUser }) {
               {isSuper && <><option value="user_admin">Administrador de usuarios</option><option value="super">Super administrador</option></>}
             </select>
           </label>
-          <button className="primary" disabled={saving}>{saving ? "Creando…" : "Crear cuenta"}</button>
+          <AccessGroupField account={form} groups={groups} onChange={(accessGroupId) => setForm({ ...form, accessGroupId })} />
+          <button className="primary" disabled={saving || !access}>{saving ? "Creando…" : "Crear cuenta"}</button>
         </form>
         <p className="hint">Mínimo 12 caracteres. El sistema no tiene registro público.</p>
       </section>
@@ -1557,24 +1634,26 @@ function UserManagement({ currentUser }) {
         <label>Usuario<input required value={editingUser.username} onChange={(e) => setEditingUser({ ...editingUser, username: e.target.value })} /></label>
         <label>Nombre<input required value={editingUser.name} onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })} /></label>
         <label>Nueva contraseña (opcional)<input type="password" minLength={12} value={editingUser.password || ""} onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })} /></label>
-        <label>Rol<select disabled={!isSuper} value={editingUser.role} onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}><option value="user">Usuario</option>{isSuper && <><option value="user_admin">Administrador de usuarios</option><option value="super">Super administrador</option></>}</select></label>
-        <div className="action-row"><button className="primary" disabled={saving}>Guardar cambios</button><button type="button" onClick={() => setEditingUser(null)}>Cancelar</button></div>
+        <label>Rol<select disabled={!isSuper || editingUser.id === currentUser.id} value={editingUser.role} onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}><option value="user">Usuario</option>{isSuper && <><option value="user_admin">Administrador de usuarios</option><option value="super">Super administrador</option></>}</select></label>
+        <AccessGroupField account={editingUser} groups={groups} onChange={(accessGroupId) => setEditingUser({ ...editingUser, accessGroupId })} />
+        <div className="action-row"><button className="primary" disabled={saving || !access}>Guardar cambios</button><button type="button" onClick={() => setEditingUser(null)}>Cancelar</button></div>
       </form></section>}
 
       <section className="card">
         <div className="users-heading">
           <div><h2>Cuentas del sistema</h2><p className="hint">Solo se muestran datos de la cuenta, nunca las contraseñas.</p></div>
           <label className="users-filter">Filtrar
-            <input type="search" placeholder="Nombre, usuario o rol…" value={filter} onChange={(event) => setFilter(event.target.value)} />
+            <input type="search" placeholder="Nombre, usuario, rol o grupo…" value={filter} onChange={(event) => setFilter(event.target.value)} />
           </label>
         </div>
         {loading ? <p className="muted">Cargando usuarios…</p> : filteredUsers.length ? (
-          <Table headers={["Nombre", "Usuario", "Rol", "Estado", "Último acceso", "Acciones"]}>
+          <Table headers={["Nombre", "Usuario", "Rol", "Acceso", "Estado", "Último acceso", "Acciones"]}>
             {filteredUsers.map((user) => (
               <tr key={user.id}>
                 <td>{user.name}</td>
                 <td>{user.username}</td>
                 <td>{roleName(user.role)}</td>
+                <td>{user.role === "user" ? (groupNames.get(user.accessGroupId) || "Sin grupo") : "Todos los módulos"}</td>
                 <td><StatusTag bad={!user.active}>{user.active ? "Activa" : "Desactivada"}</StatusTag></td>
                 <td>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString("es-CO") : "Nunca"}</td>
                 <td>

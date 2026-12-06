@@ -12,20 +12,20 @@ const emptyEmployee = { document: "", name: "", phone: "", position: "", hireDat
 
 function Printable({ html }) { const win = window.open("", "_blank"); if (!win) throw new Error("Permite ventanas emergentes para imprimir."); win.document.write(`<html><head><title>Diego Lechona</title><style>body{font-family:Arial;max-width:760px;margin:30px auto}table{width:100%;border-collapse:collapse}td,th{padding:7px;border:1px solid #bbb}.right{text-align:right}</style></head><body>${html}<p style="text-align:center"><button onclick="print()">Imprimir o guardar como PDF</button></p></body></html>`); win.document.close(); }
 
-export default function Payroll({ api, currentUser, setError, setNotice }) {
-  const admin = currentUser?.role === "super"; const [tab, setTab] = useState("mark"); const [data, setData] = useState({ employees: [], settings: {} }); const [loading, setLoading] = useState(true);
+export default function Payroll({ api, setError, setNotice }) {
+  const [tab, setTab] = useState("mark"); const [data, setData] = useState({ employees: [], settings: {} }); const [loading, setLoading] = useState(true);
   const load = async () => { setLoading(true); try { setData(await api("/payroll")); } catch (e) { setError(e.message); } finally { setLoading(false); } };
   useEffect(() => { load(); }, []);
   const run = async (operation, message, reload = true) => { setError(""); try { const result = await operation(); if (message) setNotice(message); if (reload) await load(); return result; } catch (e) { setError(e.message); return null; } };
   if (loading) return <section className="card"><p>Cargando nómina…</p></section>;
-  return <div className="payroll-module"><nav className="tabs no-print" aria-label="Secciones de nómina">{[["mark","Marcar"], ...(admin ? [["attendance","Asistencia"],["people","Personal"],["deductions","Consumos y préstamos"],["payroll","Nómina"],["letters","Cartas"],["settings","Ajustes"]] : [])].map(([id,label]) => <button key={id} className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{label}</button>)}</nav>
+  return <div className="payroll-module"><nav className="tabs no-print" aria-label="Secciones de nómina">{[["mark","Marcar"],["attendance","Asistencia"],["people","Personal"],["deductions","Consumos y préstamos"],["payroll","Nómina"],["letters","Cartas"],["settings","Ajustes"]].map(([id,label]) => <button key={id} className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{label}</button>)}</nav>
     {tab === "mark" && <Mark api={api} employees={data.employees} run={run} />}
-    {admin && tab === "attendance" && <Attendance api={api} employees={data.employees} run={run} />}
-    {admin && tab === "people" && <People employees={data.employees} run={run} api={api} />}
-    {admin && tab === "deductions" && <Deductions api={api} employees={data.employees} run={run} />}
-    {admin && tab === "payroll" && <Liquidation api={api} />}
-    {admin && tab === "letters" && <Letters api={api} employees={data.employees} run={run} />}
-    {admin && tab === "settings" && <Settings initial={data.settings} run={run} api={api} />}
+    {tab === "attendance" && <Attendance api={api} employees={data.employees} run={run} />}
+    {tab === "people" && <People employees={data.employees} run={run} api={api} />}
+    {tab === "deductions" && <Deductions api={api} employees={data.employees} run={run} />}
+    {tab === "payroll" && <Liquidation api={api} />}
+    {tab === "letters" && <Letters api={api} employees={data.employees} run={run} />}
+    {tab === "settings" && <Settings initial={data.settings} run={run} api={api} />}
   </div>;
 }
 

@@ -57,6 +57,14 @@ p { line-height: 1.55; }
 .current-date-time strong { font-size: 12px; text-transform: capitalize; }
 .current-date-time span { color: #77778c; font-size: 11px; }
 .signed-in-user small { color: #77778c; font-size: 10px; }
+.access-modules { grid-column: 1 / -1; min-width: 0; margin: 0; padding: 12px; border: 1px solid #ddd5e7; border-radius: 8px; }
+.access-modules legend { padding: 0 5px; font-weight: 600; }
+.access-modules > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px 16px; }
+.access-modules label { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.access-modules input[type="checkbox"] { width: auto; min-height: 0; margin: 0; }
+.access-group-list { display: grid; gap: 10px; padding: 0; margin: 14px 0 0; list-style: none; }
+.access-group-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; border-top: 1px solid #ddd5e7; gap: 10px; padding-top: 10px; }
+.access-group-list p { margin: 3px 0 0; }
 .users-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 12px; }
 .users-heading h2 { margin-bottom: 3px; }
 .users-heading .hint { margin: 0; }
