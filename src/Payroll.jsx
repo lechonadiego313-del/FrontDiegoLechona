@@ -8,30 +8,86 @@ const money = (value) => new Intl.NumberFormat("es-CO", { style: "currency", cur
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const hours = (value) => value == null ? "—" : `${Math.floor(value)} h ${String(Math.round(value % 1 * 60)).padStart(2, "0")} min`;
 const TYPES = { E: "Entrada", SA: "Salida a almuerzo", EA: "Entrada de almuerzo", S: "Salida del turno" };
+const SECTIONS = [
+  ["mark", "Marcar"], ["attendance", "Asistencia"], ["people", "Personal"],
+  ["deductions", "Consumos y préstamos"], ["calculate", "Nómina"],
+  ["letters", "Cartas"], ["settings", "Ajustes"],
+];
 const emptyEmployee = { document: "", name: "", phone: "", position: "", hireDate: "", shiftStart: "", salary: "", transportAllowance: true, active: true };
 
 function Printable({ html }) { const win = window.open("", "_blank"); if (!win) throw new Error("Permite ventanas emergentes para imprimir."); win.document.write(`<html><head><title>Diego Lechona</title><style>body{font-family:Arial;max-width:760px;margin:30px auto}table{width:100%;border-collapse:collapse}td,th{padding:7px;border:1px solid #bbb}.right{text-align:right}</style></head><body>${html}<p style="text-align:center"><button onclick="print()">Imprimir o guardar como PDF</button></p></body></html>`); win.document.close(); }
 
-export default function Payroll({ api, setError, setNotice }) {
-  const [tab, setTab] = useState("mark"); const [data, setData] = useState({ employees: [], settings: {} }); const [loading, setLoading] = useState(true);
+export default function Payroll({ api, sectionIds, setError, setNotice }) {
+  const sections = SECTIONS.filter(([id]) => sectionIds.includes(id));
+  const [selectedTab, setTab] = useState("");
+  const tab = sectionIds.includes(selectedTab) ? selectedTab : sections[0]?.[0];
+  const [data, setData] = useState({ employees: [], settings: {} });
+  const [loading, setLoading] = useState(true);
   const load = async () => { setLoading(true); try { setData(await api("/payroll")); } catch (e) { setError(e.message); } finally { setLoading(false); } };
   useEffect(() => { load(); }, []);
   const run = async (operation, message, reload = true) => { setError(""); try { const result = await operation(); if (message) setNotice(message); if (reload) await load(); return result; } catch (e) { setError(e.message); return null; } };
+  if (!tab) return null;
   if (loading) return <section className="card"><p>Cargando nómina…</p></section>;
-  return <div className="payroll-module"><nav className="tabs no-print" aria-label="Secciones de nómina">{[["mark","Marcar"],["attendance","Asistencia"],["people","Personal"],["deductions","Consumos y préstamos"],["payroll","Nómina"],["letters","Cartas"],["settings","Ajustes"]].map(([id,label]) => <button key={id} className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{label}</button>)}</nav>
-    {tab === "mark" && <Mark api={api} employees={data.employees} run={run} />}
+  return <div className="payroll-module"><nav className="tabs no-print" aria-label="Secciones de nómina">
+    {sections.map(([id, label]) => <button key={id} className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{label}</button>)}
+    </nav>
+    {tab === "mark" && <Mark api={api} />}
     {tab === "attendance" && <Attendance api={api} employees={data.employees} run={run} />}
     {tab === "people" && <People employees={data.employees} run={run} api={api} />}
     {tab === "deductions" && <Deductions api={api} employees={data.employees} run={run} />}
-    {tab === "payroll" && <Liquidation api={api} />}
+    {tab === "calculate" && <Liquidation api={api} />}
     {tab === "letters" && <Letters api={api} employees={data.employees} run={run} />}
     {tab === "settings" && <Settings initial={data.settings} run={run} api={api} />}
   </div>;
 }
 
-function Mark({ api, employees, run }) { const [document, setDocument] = useState(""); const [result, setResult] = useState(""); const employee = employees.find((row) => row.document === document.trim());
-  const mark = async (type, confirmWarning = false) => { try { const response = await api("/payroll/mark", { method: "POST", body: JSON.stringify({ document, type, confirmWarning }) }); setResult(`${TYPES[type]} registrada a las ${new Date(response.mark.markedAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}.`); } catch (e) { if (e.code === "CONFIRM_MARK" || /siguiente marcación|Ya habías/.test(e.message)) { if (await requestConfirm({ title: "Confirmar marcación", message: e.message })) return mark(type, true); } else await run(() => Promise.reject(e), "", false); } };
-  return <section className="card"><div className="card-header"><div><span className="eyebrow">AUTOSERVICIO</span><h2>Registrar asistencia</h2></div></div><label>Cédula<input inputMode="numeric" value={document} onChange={(e) => { setDocument(e.target.value); setResult(""); }} placeholder="Ej: 1020304050" /></label><div className={`message ${employee?.active ? "success" : employee ? "error" : ""}`}>{employee ? employee.active ? `Hola ${employee.name}. Elige la marcación.` : "Usuario inactivo. Habla con administración." : "Escribe tu cédula para empezar."}</div><div className="payroll-mark-grid">{Object.entries(TYPES).map(([type,label]) => <button key={type} disabled={!employee?.active} onClick={() => mark(type)}>{label}</button>)}</div>{result && <div className="message success" role="status">{result}</div>}</section>;
+function Mark({ api }) {
+  const [document, setDocument] = useState("");
+  const [feedback, setFeedback] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  async function mark(type) {
+    setSaving(true);
+    setFeedback(null);
+    const submit = (confirmWarning) => api("/payroll/mark", {
+      method: "POST",
+      body: JSON.stringify({ document: document.trim(), type, confirmWarning }),
+    });
+    try {
+      const response = await submit(false).catch(async (error) => {
+        if (error.code !== "CONFIRM_MARK") throw error;
+        const confirmed = await requestConfirm({ title: "Confirmar marcación", message: error.message });
+        return confirmed ? submit(true) : null;
+      });
+      if (response) {
+        const time = new Date(response.mark.markedAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+        setFeedback({ text: `${TYPES[type]} registrada a las ${time}.` });
+      }
+    } catch (error) {
+      setFeedback({ error: true, text: error.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="card-header"><div><span className="eyebrow">AUTOSERVICIO</span><h2>Registrar asistencia</h2></div></div>
+      <label>Cédula
+        <input inputMode="numeric" value={document} disabled={saving} onChange={(event) => {
+          setDocument(event.target.value);
+          setFeedback(null);
+        }} placeholder="Ej: 1020304050" />
+      </label>
+      <p className="message">{document.trim() ? "Elige la marcación." : "Escribe tu cédula para empezar."}</p>
+      <div className="payroll-mark-grid">
+        {Object.entries(TYPES).map(([type, label]) => (
+          <button key={type} disabled={saving || !document.trim()} onClick={() => mark(type)}>{label}</button>
+        ))}
+      </div>
+      {feedback && <div className={`message ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}>{feedback.text}</div>}
+    </section>
+  );
 }
 
 function Attendance({ api, employees, run }) { const [filters, setFilters] = useState({ employeeId: "", from: monthStart(), to: today() }); const [marks, setMarks] = useState([]); const [manual, setManual] = useState({ employeeId: employees[0]?.id || "", type: "E", markedAt: "" }); const search = async () => { const q = new URLSearchParams(filters); const rows = await run(() => api(`/payroll/attendance?${q}`), "", false); if (rows) setMarks(rows); }; useEffect(() => { search(); }, []);
@@ -49,7 +105,7 @@ function Deductions({ api, employees, run }) { const [rows, setRows] = useState(
 function Liquidation({ api }) { const [range, setRange] = useState({ from: monthStart(), to: monthEnd() }); const [rows, setRows] = useState([]); const [error, setError] = useState(""); const calculate = async () => { setError(""); try { setRows(await api(`/payroll/calculate?${new URLSearchParams(range)}`)); } catch (e) { setError(e.message); } }; useEffect(() => { calculate(); }, []); const receipt = (row) => { const p = row.payroll, e = row.employee; Printable({ html: `<div style="text-align:center"><h2>DIEGO LECHONA</h2><b>Comprobante de pago de nómina</b></div><p>Empleado: <b>${e.name}</b> · C.C. ${e.document}<br>Cargo: ${e.position || "—"} · Sueldo base: ${money(e.salary)}<br>Periodo: ${range.from} a ${range.to} (${p.periodDays} días)</p><table><tr><th>Concepto</th><th>Valor</th></tr><tr><td>Salario básico</td><td class="right">${money(p.base)}</td></tr><tr><td>Horas extra</td><td class="right">${money(p.overtime)}</td></tr><tr><td>Recargos</td><td class="right">${money(p.surcharges)}</td></tr><tr><td>Auxilio de transporte</td><td class="right">${money(p.transportAllowance)}</td></tr><tr><td>Salud</td><td class="right">-${money(p.health)}</td></tr><tr><td>Pensión</td><td class="right">-${money(p.pension)}</td></tr><tr><td>Fondo de solidaridad</td><td class="right">-${money(p.solidarity)}</td></tr><tr><td>Consumos, préstamos y adelantos</td><td class="right">-${money(p.otherDeductions)}</td></tr><tr><th>Neto a pagar</th><th class="right">${money(p.net)}</th></tr></table>` }); }; return <><section className="card"><h2>Liquidación de nómina</h2><div className="form-grid payroll-filters"><label>Desde<input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></label><label>Hasta<input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></label><button className="primary" onClick={calculate}>Calcular</button></div><p className="hint">Mes completo = máximo 30 días. Para quincena usa del 1 al 15 o del 16 al 30.</p>{error && <div className="message error">{error}</div>}</section><section className="card"><div className="table-wrap"><table><thead><tr><th>Persona</th><th>Básico</th><th>H. extra</th><th>Extras y recargos</th><th>Auxilio</th><th>Descuentos</th><th>Neto</th><th></th></tr></thead><tbody>{rows.length ? rows.map((row) => <tr key={row.employee.id}><td>{row.employee.name}</td><td>{money(row.payroll.base)}</td><td>{hours(row.payroll.extraHours)}</td><td>{money(row.payroll.overtime + row.payroll.surcharges)}</td><td>{money(row.payroll.transportAllowance)}</td><td>{money(row.payroll.totalDeductions)}</td><td><strong>{money(row.payroll.net)}</strong></td><td><button onClick={() => receipt(row)}>Colilla</button>{row.employee.phone && <a className="button" target="_blank" rel="noreferrer" href={`https://wa.me/${row.employee.phone}?text=${encodeURIComponent(`Diego Lechona\nComprobante de nómina ${range.from} a ${range.to}\nNeto a pagar: ${money(row.payroll.net)}`)}`}>WhatsApp</a>}</td></tr>) : <tr><td colSpan="8">Agrega personal activo.</td></tr>}</tbody></table></div><p className="payroll-total">Total a pagar: {money(rows.reduce((s,r) => s + r.payroll.net, 0))}</p></section></>;
 }
 
-function Letters({ api, employees, run }) { const kinds = ["Certificación laboral","Llamado de atención","Aviso de vacaciones","Autorización de permiso"]; const [rows,setRows] = useState([]); const [form,setForm] = useState({ employeeId: employees[0]?.id || "", kind: kinds[0], detail: "" }); const loadRows = async () => { const x = await run(() => api("/payroll/letters"), "", false); if (x) setRows(x); }; useEffect(() => { loadRows(); }, []); const generate = async () => { const letter = await run(() => api("/payroll/letters", { method: "POST", body: JSON.stringify(form) }), "Carta registrada.", false); if (!letter) return; const e = employees.find((x) => x.id === form.employeeId); const text = form.kind === kinds[0] ? `Hace constar que <b>${e.name}</b>, identificado(a) con C.C. ${e.document}, ${e.active ? "labora" : "laboró"} en nuestra empresa desde el ${e.hireDate || "___"} en el cargo de ${e.position || "___"}, con un salario mensual de ${money(e.salary)}. ${form.detail}` : form.kind === kinds[1] ? `Señor(a) <b>${e.name}</b>, C.C. ${e.document}: se realiza un llamado de atención por: ${form.detail || "___"}. Se solicita corregir esta conducta y cumplir el reglamento interno de trabajo.` : form.kind === kinds[2] ? `Señor(a) <b>${e.name}</b>, C.C. ${e.document}: sus vacaciones serán concedidas en el siguiente periodo: ${form.detail || "___"}.` : `Se autoriza a <b>${e.name}</b>, C.C. ${e.document}, un permiso en los siguientes términos: ${form.detail || "___"}.`; Printable({ html: `<div style="text-align:center"><h2>DIEGO LECHONA</h2></div><p>Medellín, ${new Date().toLocaleDateString("es-CO", { day:"numeric",month:"long",year:"numeric" })}</p><h3 style="text-align:center">${form.kind.toUpperCase()}</h3><p style="line-height:1.7">${text}</p><p>Atentamente,</p><br><br>______________________<br>Representante legal<br>Diego Lechona` }); loadRows(); }; return <><section className="card"><h2>Cartas laborales</h2><div className="form-grid"><label>Persona<select value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId:e.target.value })}>{employees.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>Tipo<select value={form.kind} onChange={(e) => setForm({ ...form, kind:e.target.value })}>{kinds.map((x) => <option key={x}>{x}</option>)}</select></label><label className="wide-field">Detalle adicional<textarea rows="3" value={form.detail} onChange={(e) => setForm({ ...form, detail:e.target.value })} /></label><button className="primary" onClick={generate}>Generar e imprimir</button></div></section><section className="card"><h3>Cartas emitidas</h3><div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Tipo</th></tr></thead><tbody>{rows.length ? rows.map((x) => <tr key={x.id}><td>{x.issuedOn}</td><td>{x.employee?.name}</td><td>{x.kind}</td></tr>) : <tr><td colSpan="3">Ninguna aún.</td></tr>}</tbody></table></div></section></>;
+function Letters({ api, employees, run }) { const kinds = ["Certificación laboral","Llamado de atención","Aviso de vacaciones","Autorización de permiso"]; const [rows,setRows] = useState([]); const [form,setForm] = useState({ employeeId: employees[0]?.id || "", kind: kinds[0], detail: "" }); const loadRows = async () => { const x = await run(() => api("/payroll/letters"), "", false); if (x) setRows(x); }; useEffect(() => { loadRows(); }, []); const generate = async () => { const letter = await run(() => api("/payroll/letters", { method: "POST", body: JSON.stringify(form) }), "Carta registrada.", false); if (!letter) return; const e = letter.employee; const text = form.kind === kinds[0] ? `Hace constar que <b>${e.name}</b>, identificado(a) con C.C. ${e.document}, ${e.active ? "labora" : "laboró"} en nuestra empresa desde el ${e.hireDate || "___"} en el cargo de ${e.position || "___"}, con un salario mensual de ${money(e.salary)}. ${form.detail}` : form.kind === kinds[1] ? `Señor(a) <b>${e.name}</b>, C.C. ${e.document}: se realiza un llamado de atención por: ${form.detail || "___"}. Se solicita corregir esta conducta y cumplir el reglamento interno de trabajo.` : form.kind === kinds[2] ? `Señor(a) <b>${e.name}</b>, C.C. ${e.document}: sus vacaciones serán concedidas en el siguiente periodo: ${form.detail || "___"}.` : `Se autoriza a <b>${e.name}</b>, C.C. ${e.document}, un permiso en los siguientes términos: ${form.detail || "___"}.`; Printable({ html: `<div style="text-align:center"><h2>DIEGO LECHONA</h2></div><p>Medellín, ${new Date().toLocaleDateString("es-CO", { day:"numeric",month:"long",year:"numeric" })}</p><h3 style="text-align:center">${form.kind.toUpperCase()}</h3><p style="line-height:1.7">${text}</p><p>Atentamente,</p><br><br>______________________<br>Representante legal<br>Diego Lechona` }); loadRows(); }; return <><section className="card"><h2>Cartas laborales</h2><div className="form-grid"><label>Persona<select value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId:e.target.value })}>{employees.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>Tipo<select value={form.kind} onChange={(e) => setForm({ ...form, kind:e.target.value })}>{kinds.map((x) => <option key={x}>{x}</option>)}</select></label><label className="wide-field">Detalle adicional<textarea rows="3" value={form.detail} onChange={(e) => setForm({ ...form, detail:e.target.value })} /></label><button className="primary" onClick={generate}>Generar e imprimir</button></div></section><section className="card"><h3>Cartas emitidas</h3><div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Tipo</th></tr></thead><tbody>{rows.length ? rows.map((x) => <tr key={x.id}><td>{x.issuedOn}</td><td>{x.employee?.name}</td><td>{x.kind}</td></tr>) : <tr><td colSpan="3">Ninguna aún.</td></tr>}</tbody></table></div></section></>;
 }
 
 function Settings({ initial, api, run }) { const [form,setForm] = useState({ ...initial, holidays: (initial.holidays || []).join(", ") }); const fields = [["smmlv","Salario mínimo (SMMLV)"],["transportAllowance","Auxilio de transporte"],["healthPercent","Salud empleado %"],["pensionPercent","Pensión empleado %"],["holidaySurchargePercent","Recargo dominical/festivo %"],["monthlyHours","Horas mensuales (divisor)"],["dailyHours","Horas ordinarias por día"],["nightStart","Inicio hora nocturna (24h)"],["nightEnd","Fin hora nocturna (24h)"],["maxLunchMinutes","Máx. almuerzo (min)"],["lateToleranceMinutes","Tolerancia llegada (min)"]]; return <section className="card"><h2>Ajustes y normativa</h2><p>Revisa estos valores cada año con la norma vigente y con tu contador.</p><div className="form-grid">{fields.map(([key,label]) => <label key={key}>{label}<input type="number" min="0" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}<label>WhatsApp de avisos (con 57)<input value={form.notificationWhatsapp || ""} onChange={(e) => setForm({ ...form, notificationWhatsapp:e.target.value })} /></label><label className="wide-field">Festivos (AAAA-MM-DD separados por coma)<input value={form.holidays} onChange={(e) => setForm({ ...form, holidays:e.target.value })} /></label><button className="primary" onClick={() => run(() => api("/payroll/settings", { method:"PUT", body:JSON.stringify({ ...form, holidays:form.holidays.split(",").map((x) => x.trim()).filter(Boolean) }) }), "Ajustes guardados.")}>Guardar ajustes</button></div></section>;

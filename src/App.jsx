@@ -167,7 +167,7 @@ async function performApiRequest(path, options, method) {
     if (response.status === 403 && body.code === "MODULE_ACCESS_DENIED") {
       window.dispatchEvent(new Event("lechona:access-changed"));
     }
-    throw new Error(body.error || `La API respondió ${response.status}.`);
+    throw Object.assign(new Error(body.error || `La API respondió ${response.status}.`), { code: body.code });
   }
   return response.status === 204 ? null : response.json();
 }
@@ -342,8 +342,8 @@ export default function App() {
         const user = await api("/auth/me", { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (user.role !== currentUser.role || user.accessGroupId !== currentUser.accessGroupId ||
-            user.moduleIds.length !== currentUser.moduleIds.length ||
-            user.moduleIds.some((id) => !currentUser.moduleIds.includes(id))) {
+            user.moduleIds.join(",") !== currentUser.moduleIds.join(",") ||
+            (user.payrollSectionIds || []).join(",") !== (currentUser.payrollSectionIds || []).join(",")) {
           clearApiCache();
           setData(null);
           setPrograms({});
@@ -550,7 +550,7 @@ export default function App() {
         {view === "bk" && <Backup lastBackup={data.lastBackup} month={month} notify={notify} />}
         {view === "users" && canManageUsers && <UserManagement currentUser={currentUser} />}
         {view === "dispatch-control" && <DispatchControl api={api} setError={setError} setNotice={setNotice} />}
-        {view === "payroll" && <Payroll api={api} setError={setError} setNotice={setNotice} />}
+        {view === "payroll" && <Payroll api={api} sectionIds={currentUser.payrollSectionIds || []} setError={setError} setNotice={setNotice} />}
         {!isSpecialView && !program && (programLoading
           ? <ModuleLoading />
           : <section className="card module-load-error">

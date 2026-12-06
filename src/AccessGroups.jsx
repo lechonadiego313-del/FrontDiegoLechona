@@ -19,7 +19,22 @@ export default function AccessGroups({ api, groups, modules, onChange }) {
   const [draft, setDraft] = useState(emptyGroup);
   const [feedback, setFeedback] = useState(null);
   const [saving, setSaving] = useState(false);
-  const moduleNames = new Map(modules.map(({ id, name }) => [id, name]));
+  const moduleNames = new Map(modules.flatMap(({ id, name, sections }) =>
+    sections ? sections.map((section) => [section.id, `${name} · ${section.name}`]) : [[id, name]],
+  ));
+
+  const permissionCheckbox = ({ id, name }) => (
+    <label key={id}>
+      <input type="checkbox" checked={draft.moduleIds.includes(id)} onChange={(event) => {
+        const checked = event.target.checked;
+        setDraft((current) => ({
+          ...current,
+          moduleIds: checked ? [...current.moduleIds, id] : current.moduleIds.filter((selected) => selected !== id),
+        }));
+      }} />
+      {name}
+    </label>
+  );
 
   async function save(event) {
     event.preventDefault();
@@ -59,7 +74,7 @@ export default function AccessGroups({ api, groups, modules, onChange }) {
   return (
     <section className="card">
       <h2>Grupos de acceso</h2>
-      <p className="hint">Cada selección habilita un módulo completo. Los cambios se aplican a todas las cuentas del grupo.</p>
+      <p className="hint">Elige los módulos y las secciones de Nómina para todas las cuentas del grupo.</p>
       {feedback && <p className={`message ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
       <form className="form-grid" onSubmit={save}>
         <label>{draft.id ? "Editar nombre del grupo" : "Nombre del grupo"}
@@ -67,18 +82,14 @@ export default function AccessGroups({ api, groups, modules, onChange }) {
         </label>
         <fieldset className="access-modules">
           <legend>Módulos permitidos</legend>
-          <div>
-            {modules.map(({ id, name }) => (
-              <label key={id}>
-                <input type="checkbox" checked={draft.moduleIds.includes(id)} onChange={(event) => {
-                  const moduleIds = event.target.checked ? [...draft.moduleIds, id] : draft.moduleIds.filter((selected) => selected !== id);
-                  setDraft({ ...draft, moduleIds });
-                }} />
-                {name}
-              </label>
-            ))}
-          </div>
+          <div>{modules.filter(({ sections }) => !sections).map(permissionCheckbox)}</div>
         </fieldset>
+        {modules.filter(({ sections }) => sections?.length).map(({ id, name, sections }) => (
+          <fieldset key={id} className="access-modules">
+            <legend>{name}</legend>
+            <div>{sections.map(permissionCheckbox)}</div>
+          </fieldset>
+        ))}
         <div className="action-row">
           <button className="primary" disabled={saving}>{draft.id ? "Guardar grupo" : "Crear grupo"}</button>
           {draft.id && <button type="button" onClick={() => setDraft(emptyGroup)}>Cancelar</button>}
