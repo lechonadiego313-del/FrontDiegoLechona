@@ -3,6 +3,7 @@ import DispatchControl from "./DispatchControl.jsx";
 import ConfirmDialog, { requestConfirm } from "./ConfirmDialog.jsx";
 import Payroll from "./Payroll.jsx";
 import AccessGroups, { AccessGroupField } from "./AccessGroups.jsx";
+import SupplierProfile from "./SupplierProfile.jsx";
 
 const SPECIAL_VIEWS = new Set(["dash", "mae", "bk", "users", "dispatch-control", "payroll"]);
 const EMPTY_ACCOUNT = { username: "", name: "", password: "", role: "user", accessGroupId: null };
@@ -536,7 +537,7 @@ export default function App() {
           )}
             <div className="signed-in-user">
               <span>{currentUser?.name || currentUser?.username}</span>
-              <small>{currentUser?.role === "super" ? "Super administrador" : currentUser?.role === "user_admin" ? "Administrador de usuarios" : "Usuario"}</small>
+              <small>{currentUser?.role === "super" ? "Super administrador" : currentUser?.role === "user_admin" ? "Administrador" : currentUser?.role === "quality" ? "Calidad" : "Usuario"}</small>
             </div>
             <button onClick={logout}>Cerrar sesión</button>
           </div>
@@ -547,7 +548,7 @@ export default function App() {
         {view === "dash" && (data.modules.length > 0
           ? <Dashboard data={data} report={currentMonthReport} month={month} loading={reportLoading} onPrint={() => window.print()} />
           : <section className="card"><p>{currentUser?.moduleIds.length ? "Selecciona un módulo en el menú." : "Tu cuenta está activa. Pide a un administrador que te asigne un grupo de acceso."}</p></section>)}
-        {view === "mae" && <Masters data={data} notify={notify} setError={setError} />}
+        {view === "mae" && <Masters data={data} notify={notify} setError={setError} canManage={canManageSavedData} />}
         {view === "bk" && <Backup lastBackup={data.lastBackup} month={month} notify={notify} />}
         {view === "users" && canManageUsers && <UserManagement currentUser={currentUser} />}
         {view === "dispatch-control" && <DispatchControl api={api} setError={setError} setNotice={setNotice} />}
@@ -737,8 +738,8 @@ function ProgramSummary({ program, report, moduleId }) {
       <Stats totals={report?.totals} />
       <div className="card"><h2>Alertas</h2><AlertList alerts={report?.alerts || []} /></div>
       <div className="card"><h2>Últimos registros</h2>
-        {relevant.length ? <Table headers={["Fecha", "Formato", "Responsable", "Estado"]}>
-          {relevant.slice(-8).reverse().map((row, index) => <tr key={`${row.date}-${index}`}><td>{row.date}</td><td>{row.format}</td><td>{row.responsible || "—"}</td><td><StatusTag bad={row.deviations.length > 0}>{row.deviations.length ? "Desviación" : "OK"}</StatusTag></td></tr>)}
+        {relevant.length ? <Table headers={["Fecha", "Formato", "Responsable", "Adjuntos", "Estado"]}>
+          {relevant.slice(-8).reverse().map((row, index) => <tr key={`${row.date}-${index}`}><td>{row.date}</td><td>{row.format}</td><td>{row.responsible || "—"}</td><td>{(row.attachments || []).map((attachment) => <button key={attachment.id} className="link-button" onClick={async () => { const file = await api(`/modules/${moduleId}/records/${row.id}/attachments/${attachment.id}`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>{attachment.name} · {attachment.mime} · {new Date(attachment.createdAt).toLocaleDateString("es-CO")}</button>)}{!row.attachments?.length && (row.attachmentName || "—")}</td><td><StatusTag bad={row.deviations.length > 0}>{row.deviations.length ? "Desviación" : "OK"}</StatusTag></td></tr>)}
         </Table> : <Empty>No hay registros este mes.</Empty>}
       </div>
       <div className="card muted">Documentos: {program.documents.length} · Formatos: {program.formats.length} · Cronograma: {program.schedules.length} · Acciones: {program.actions.length}</div>
@@ -750,14 +751,16 @@ function StatusTag({ bad, children }) {
   return <span className={`tag ${bad ? "bad" : "good"}`}>{children}</span>;
 }
 
-function Masters({ data, notify, setError }) {
+function Masters({ data, notify, setError, canManage }) {
   const [category, setCategory] = useState("");
   const [value, setValue] = useState("");
   const [filter, setFilter] = useState("");
   const [equipmentConfig, setEquipmentConfig] = useState({ type: "Refrigeración", min: "0", max: "4" });
-  const [personnelCargo, setPersonnelCargo] = useState("");
+  const [personnelConfig, setPersonnelConfig] = useState({ document: "", phone: "", cargo: "", hireDate: "", shiftStart: "", salary: "", transportAllowance: true, active: true });
+  const [editingPersonnel, setEditingPersonnel] = useState(null);
   const [supplierConfig, setSupplierConfig] = useState({ classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "" });
   const [editingSupplier, setEditingSupplier] = useState(null);
+  const [supplierProfileItem, setSupplierProfileItem] = useState(null);
   const [masterFiles, setMasterFiles] = useState({ technicalSheet: null, serviceHistory: null });
   const name = MASTER_NAMES[category];
   const masters = data.masters || emptyMasters();
@@ -771,9 +774,11 @@ function Masters({ data, notify, setError }) {
     setFilter("");
     setValue("");
     setEquipmentConfig({ type: "Refrigeración", min: "0", max: "4" });
-    setPersonnelCargo("");
+    setPersonnelConfig({ document: "", phone: "", cargo: "", hireDate: "", shiftStart: "", salary: "", transportAllowance: true, active: true });
+    setEditingPersonnel(null);
     setSupplierConfig({ classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "" });
     setEditingSupplier(null);
+    setSupplierProfileItem(null);
     setMasterFiles({ technicalSheet: null, serviceHistory: null });
     setError("");
   };
@@ -795,12 +800,32 @@ function Masters({ data, notify, setError }) {
     const saved = await notify(
       () => api(`/masters/${category}`, {
         method: "POST",
-        body: JSON.stringify({ value: normalizedValue, ...(category === "equipos" ? { config: { ...equipmentConfig, ...masterFiles } } : category === "productos" ? { config: { technicalSheet: masterFiles.technicalSheet } } : category === "personal" ? { config: { cargo: personnelCargo } } : category === "proveedores" ? { config: supplierConfig } : {}) }),
+        body: JSON.stringify({ value: normalizedValue, ...(category === "equipos" ? { config: { ...equipmentConfig, ...masterFiles } } : category === "productos" ? { config: { technicalSheet: masterFiles.technicalSheet } } : category === "personal" ? { config: personnelConfig } : category === "proveedores" ? { config: supplierConfig } : {}) }),
       }),
       `Se agregó el elemento a ${name.toLocaleLowerCase("es")}.`,
       "bootstrap",
     );
-    if (saved) setValue("");
+    if (saved) {
+      setValue("");
+      if (category === "personal") setPersonnelConfig({ document: "", phone: "", cargo: "", hireDate: "", shiftStart: "", salary: "", transportAllowance: true, active: true });
+    }
+  };
+
+  const savePersonnel = async (event) => {
+    event.preventDefault();
+    const config = editingPersonnel.config;
+    const body = config.masterItemId
+      ? { value: editingPersonnel.value, config }
+      : { name: editingPersonnel.value, document: config.document, phone: config.phone, position: config.cargo, hireDate: config.hireDate, shiftStart: config.shiftStart, salary: config.salary, transportAllowance: config.transportAllowance, active: config.active, ...(config.legacy ? { masterItemId: editingPersonnel.id } : {}) };
+    const url = config.masterItemId
+      ? `/masters/personal/${editingPersonnel.id}`
+      : config.employeeId ? `/payroll/employees/${config.employeeId}` : "/payroll/employees";
+    const saved = await notify(
+      () => api(url, { method: config.employeeId ? "PUT" : "POST", body: JSON.stringify(body) }),
+      `Se actualizó la ficha de “${editingPersonnel.value}”.`,
+      "bootstrap",
+    );
+    if (saved) setEditingPersonnel(null);
   };
 
   const configureEquipment = async (item) => {
@@ -883,7 +908,16 @@ function Masters({ data, notify, setError }) {
             {pdfInput("technicalSheet", "Ficha técnica PDF")}{pdfInput("serviceHistory", "Hoja de vida PDF")}
           </>}
           {category === "productos" && pdfInput("technicalSheet", "Ficha técnica PDF")}
-          {category === "personal" && <label>Cargo<input required value={personnelCargo} maxLength="120" onChange={(event) => setPersonnelCargo(event.target.value)} placeholder="Cargo o función" /></label>}
+          {category === "personal" && <>
+            <label>Cédula<input required inputMode="numeric" maxLength="30" value={personnelConfig.document} onChange={(event) => setPersonnelConfig({ ...personnelConfig, document: event.target.value })} /></label>
+            <label>Celular (con 57)<input maxLength="30" value={personnelConfig.phone} onChange={(event) => setPersonnelConfig({ ...personnelConfig, phone: event.target.value })} /></label>
+            <label>Cargo<input required value={personnelConfig.cargo} maxLength="120" onChange={(event) => setPersonnelConfig({ ...personnelConfig, cargo: event.target.value })} /></label>
+            <label>Fecha de ingreso<input type="date" value={personnelConfig.hireDate} onChange={(event) => setPersonnelConfig({ ...personnelConfig, hireDate: event.target.value })} /></label>
+            <label>Hora de turno<input type="time" value={personnelConfig.shiftStart} onChange={(event) => setPersonnelConfig({ ...personnelConfig, shiftStart: event.target.value })} /></label>
+            <label>Sueldo base mensual<input required min="1" type="number" step="0.01" value={personnelConfig.salary} onChange={(event) => setPersonnelConfig({ ...personnelConfig, salary: event.target.value })} /></label>
+            <label>Auxilio de transporte<select value={String(personnelConfig.transportAllowance)} onChange={(event) => setPersonnelConfig({ ...personnelConfig, transportAllowance: event.target.value === "true" })}><option value="true">Sí aplica</option><option value="false">No aplica</option></select></label>
+            <label>Estado<select value={String(personnelConfig.active)} onChange={(event) => setPersonnelConfig({ ...personnelConfig, active: event.target.value === "true" })}><option value="true">Activo</option><option value="false">Inactivo</option></select></label>
+          </>}
           {category === "proveedores" && <>
             <label>Clasificación<select value={supplierConfig.classification} onChange={(event) => setSupplierConfig({ ...supplierConfig, classification: event.target.value })}><option>A</option><option>B</option><option>C</option><option>Crítico</option></select></label>
             <label>Correo<input type="email" value={supplierConfig.email} onChange={(event) => setSupplierConfig({ ...supplierConfig, email: event.target.value })} /></label>
@@ -907,23 +941,24 @@ function Masters({ data, notify, setError }) {
             : `Mostrando ${filteredItems.length} de ${items.length} elemento(s)`}
         </div>
         {filteredItems.length ? (
-          <Table headers={category === "equipos" ? ["#", "Nombre", "Tipo", "Rango", "Fecha de creación", "Acciones"] : category === "personal" ? ["#", "Nombre", "Cargo", "Fecha de creación", "Acciones"] : category === "proveedores" ? ["#", "Proveedor", "Clasificación", "Contacto", "Próxima evaluación", "Acciones"] : ["#", "Nombre", "Fecha de creación", "Acciones"]}>
+          <Table headers={category === "equipos" ? ["#", "Nombre", "Tipo", "Rango", "Fecha de creación", "Acciones"] : category === "personal" ? ["#", "Nombre", "Cédula", "Cargo", "Sueldo", "Estado", "Acciones"] : category === "proveedores" ? ["#", "Proveedor", "Clasificación", "Contacto", "Próxima evaluación", "Acciones"] : ["#", "Nombre", "Fecha de creación", "Acciones"]}>
             {filteredItems.map((item, index) => (
               <tr key={item.id}>
                 <td>{index + 1}</td>
                 <td className="master-value">{item.value}</td>
                 {category === "equipos" && <><td>{item.config?.type || "Sin configurar"}</td><td>{item.config?.min != null && item.config?.max != null ? `${item.config.min} a ${item.config.max} °C` : "—"}</td></>}
-                {category === "personal" && <td>{item.config?.cargo || "—"}</td>}
+                {category === "personal" && <><td>{item.config?.document || "—"}</td><td>{item.config?.cargo || "—"}</td><td>{item.config?.salary ? new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(Number(item.config.salary)) : "—"}</td><td><StatusTag bad={item.config?.active === false}>{item.config?.active === false ? "Inactivo" : "Activo"}</StatusTag></td></>}
                 {category === "proveedores" && <><td>{item.config?.classification || "—"}</td><td>{item.config?.email || item.config?.phone || "—"}</td><td>{item.config?.nextEvaluation || "—"}</td></>}
-                {category !== "proveedores" && <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString("es-CO") : "—"}</td>}
+                {category !== "proveedores" && category !== "personal" && <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString("es-CO") : "—"}</td>}
                 <td>
                   {category === "equipos" && <button onClick={() => configureEquipment(item)}>Configurar</button>}
                   {(category === "productos" || category === "equipos") && <label className="button-like">{item.config?.technicalSheet ? "Cambiar ficha" : "Adjuntar ficha"}<input hidden type="file" accept="application/pdf,.pdf" onChange={(e) => e.target.files?.[0] && updateMasterPdf(item, "technicalSheet", e.target.files[0])} /></label>}
                   {item.config?.technicalSheet && <button onClick={() => downloadMasterPdf(item.config.technicalSheet)}>Ver ficha</button>}
                   {category === "equipos" && <label className="button-like">{item.config?.serviceHistory ? "Cambiar hoja de vida" : "Adjuntar hoja de vida"}<input hidden type="file" accept="application/pdf,.pdf" onChange={(e) => e.target.files?.[0] && updateMasterPdf(item, "serviceHistory", e.target.files[0])} /></label>}
                   {category === "equipos" && item.config?.serviceHistory && <button onClick={() => downloadMasterPdf(item.config.serviceHistory)}>Ver hoja de vida</button>}
-                  {category === "proveedores" && <button onClick={() => setEditingSupplier({ ...item, config: { classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "", ...(item.config || {}) } })}>Ficha / actualizar</button>}
-                  <button className="danger-button" onClick={() => removeItem(item)}>Eliminar</button>
+                  {category === "proveedores" && <button onClick={() => setSupplierProfileItem(item)}>Ficha e historial</button>}
+                  {category === "personal" && <button onClick={() => setEditingPersonnel({ ...item, config: { document: "", phone: "", cargo: "", hireDate: "", shiftStart: "", salary: "", transportAllowance: true, active: true, ...(item.config || {}) } })}>{item.config?.employeeId ? "Editar ficha" : "Completar ficha"}</button>}
+                  {category !== "personal" && <button className="danger-button" onClick={() => removeItem(item)}>Eliminar</button>}
                 </td>
               </tr>
             ))}
@@ -935,6 +970,20 @@ function Masters({ data, notify, setError }) {
               : "Este maestro está vacío. Usa el formulario para agregar el primer elemento."}
           </Empty>
         )}
+        {supplierProfileItem && <SupplierProfile api={api} supplier={supplierProfileItem} canManage={canManage} notify={notify} onEdit={() => { setEditingSupplier({ ...supplierProfileItem, config: { classification: "B", contact: "", email: "", phone: "", nit: "", rutExpiry: "", chamberExpiry: "", nextEvaluation: "", ...(supplierProfileItem.config || {}) } }); setSupplierProfileItem(null); }} onClose={() => setSupplierProfileItem(null)} />}
+        {editingPersonnel && <form className="form-grid supplier-profile" onSubmit={savePersonnel}>
+          <div className="wide-field"><h3>Ficha laboral de {editingPersonnel.value}</h3><p className="hint">Los cambios se reflejan automáticamente en Nómina, asistencia y cartas laborales.</p></div>
+          <label>Nombre completo<input required maxLength="160" value={editingPersonnel.value} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, value: event.target.value })} /></label>
+          <label>Cédula<input disabled value={editingPersonnel.config.document} /></label>
+          <label>Celular (con 57)<input maxLength="30" value={editingPersonnel.config.phone} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, config: { ...editingPersonnel.config, phone: event.target.value } })} /></label>
+          <label>Cargo<input required maxLength="120" value={editingPersonnel.config.cargo} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, config: { ...editingPersonnel.config, cargo: event.target.value } })} /></label>
+          <label>Fecha de ingreso<input type="date" value={editingPersonnel.config.hireDate || ""} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, config: { ...editingPersonnel.config, hireDate: event.target.value } })} /></label>
+          <label>Hora de turno<input type="time" value={editingPersonnel.config.shiftStart || ""} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, config: { ...editingPersonnel.config, shiftStart: event.target.value } })} /></label>
+          <label>Sueldo base mensual<input required min="1" type="number" step="0.01" value={editingPersonnel.config.salary} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, config: { ...editingPersonnel.config, salary: event.target.value } })} /></label>
+          <label>Auxilio de transporte<select value={String(editingPersonnel.config.transportAllowance)} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, config: { ...editingPersonnel.config, transportAllowance: event.target.value === "true" } })}><option value="true">Sí aplica</option><option value="false">No aplica</option></select></label>
+          <label>Estado<select value={String(editingPersonnel.config.active)} onChange={(event) => setEditingPersonnel({ ...editingPersonnel, config: { ...editingPersonnel.config, active: event.target.value === "true" } })}><option value="true">Activo</option><option value="false">Inactivo</option></select></label>
+          <div className="action-row"><button className="primary">Guardar ficha</button><button type="button" onClick={() => setEditingPersonnel(null)}>Cancelar</button></div>
+        </form>}
         {editingSupplier && <form className="form-grid supplier-profile" onSubmit={saveSupplier}>
           <div className="wide-field"><h3>Ficha de {editingSupplier.value}</h3><p className="hint">Los soportes (RUT, Cámara de Comercio y fichas técnicas) se cargan en Control de clientes y proveedores → Documentos, usando el nombre del proveedor.</p></div>
           <label>Clasificación<select value={editingSupplier.config.classification} onChange={(e) => setEditingSupplier({ ...editingSupplier, config: { ...editingSupplier.config, classification: e.target.value } })}><option>A</option><option>B</option><option>C</option><option>Crítico</option></select></label>
@@ -1263,7 +1312,7 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
           {rows.map((record) => <tr key={record.id} className={record.devs.length ? "bad-row" : ""}>
             <td>{record.date}</td><td>{record.resp || "—"}</td>{bulkMode === "none" ? format.fields.map((field) => <td key={field.n} className={record.devs.some((item) => item.startsWith(`${field.n}:`)) ? "bad-value" : ""}>{record.vals[field.n] ?? ""}</td>) : <td><BulkReviewDetails bulk={record.vals?.__bulk} /></td>}
             <td>{record.obs}</td><td><StatusTag bad={record.devs.length > 0}>{record.devs.length ? "Desviación" : "OK"}</StatusTag></td>
-            <td>{(record.attachments || []).map((attachment) => <button key={attachment.id} onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachments/${attachment.id}`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>{attachment.name}</button>)}{!record.attachments?.length && record.attachmentName && <button onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachment`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>Descargar soporte</button>}{canManage && <button className="danger-button" onClick={() => {
+            <td>{(record.attachments || []).map((attachment) => <button key={attachment.id} onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachments/${attachment.id}`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>{attachment.name} · {attachment.mime} · {new Date(attachment.createdAt).toLocaleDateString("es-CO")}</button>)}{!record.attachments?.length && record.attachmentName && <button onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachment`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>Descargar soporte</button>}{canManage && <button className="danger-button" onClick={() => {
               requestConfirm({ title: "Eliminar registro", message: `Se eliminará el registro del ${record.date}.`, detail: "Esta acción no se puede deshacer." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/records/${record.id}`, { method: "DELETE" }), "Registro eliminado."));
             }}>Eliminar</button>}</td>
           </tr>)}
@@ -1592,6 +1641,7 @@ function UserManagement({ currentUser }) {
   const roleName = (role) => ({
     super: "Super administrador",
     user_admin: "Administrador de usuarios",
+    quality: "Calidad",
     user: "Usuario",
   })[role] || role;
 
@@ -1620,8 +1670,9 @@ function UserManagement({ currentUser }) {
             <input type="password" required minLength={12} autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} />
           </label>
           <label>Rol
-            <select value={form.role} disabled={!isSuper} onChange={(event) => setForm({ ...form, role: event.target.value })}>
+            <select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
               <option value="user">Usuario</option>
+              <option value="quality">Calidad</option>
               {isSuper && <><option value="user_admin">Administrador de usuarios</option><option value="super">Super administrador</option></>}
             </select>
           </label>
@@ -1635,7 +1686,7 @@ function UserManagement({ currentUser }) {
         <label>Usuario<input required value={editingUser.username} onChange={(e) => setEditingUser({ ...editingUser, username: e.target.value })} /></label>
         <label>Nombre<input required value={editingUser.name} onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })} /></label>
         <label>Nueva contraseña (opcional)<input type="password" minLength={12} value={editingUser.password || ""} onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })} /></label>
-        <label>Rol<select disabled={!isSuper || editingUser.id === currentUser.id} value={editingUser.role} onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}><option value="user">Usuario</option>{isSuper && <><option value="user_admin">Administrador de usuarios</option><option value="super">Super administrador</option></>}</select></label>
+        <label>Rol<select disabled={!isSuper || editingUser.id === currentUser.id} value={editingUser.role} onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}><option value="user">Usuario</option><option value="quality">Calidad</option>{isSuper && <><option value="user_admin">Administrador de usuarios</option><option value="super">Super administrador</option></>}</select></label>
         <AccessGroupField account={editingUser} groups={groups} onChange={(accessGroupId) => setEditingUser({ ...editingUser, accessGroupId })} />
         <div className="action-row"><button className="primary" disabled={saving || !access}>Guardar cambios</button><button type="button" onClick={() => setEditingUser(null)}>Cancelar</button></div>
       </form></section>}
@@ -1654,19 +1705,19 @@ function UserManagement({ currentUser }) {
                 <td>{user.name}</td>
                 <td>{user.username}</td>
                 <td>{roleName(user.role)}</td>
-                <td>{user.role === "user" ? (groupNames.get(user.accessGroupId) || "Sin grupo") : "Todos los módulos"}</td>
+                <td>{["user", "quality"].includes(user.role) ? (groupNames.get(user.accessGroupId) || "Sin grupo") : "Todos los módulos"}</td>
                 <td><StatusTag bad={!user.active}>{user.active ? "Activa" : "Desactivada"}</StatusTag></td>
                 <td>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString("es-CO") : "Nunca"}</td>
                 <td>
-                  <button disabled={!isSuper && user.role !== "user"} onClick={() => setEditingUser({ ...user, password: "" })}>Editar</button>
+                  <button disabled={!isSuper && !["user", "quality"].includes(user.role)} onClick={() => setEditingUser({ ...user, password: "" })}>Editar</button>
                   <button
-                    disabled={user.id === currentUser.id || (!isSuper && user.role !== "user")}
+                    disabled={user.id === currentUser.id || (!isSuper && !["user", "quality"].includes(user.role))}
                     title={user.id === currentUser.id ? "No puedes desactivar tu propia cuenta" : ""}
                     onClick={() => toggleStatus(user)}
                   >
                     {user.active ? "Desactivar" : "Activar"}
                   </button>
-                  <button className="danger-button" disabled={user.id === currentUser.id || (!isSuper && user.role !== "user")} onClick={() => deleteUser(user)}>Eliminar</button>
+                  <button className="danger-button" disabled={user.id === currentUser.id || (!isSuper && !["user", "quality"].includes(user.role))} onClick={() => deleteUser(user)}>Eliminar</button>
                 </td>
               </tr>
             ))}

@@ -4,7 +4,7 @@ import { requestConfirm } from "./ConfirmDialog.jsx";
 const emptyGroup = { name: "", moduleIds: [] };
 
 export function AccessGroupField({ account, groups, onChange }) {
-  if (account.role !== "user") return <p className="hint">Acceso a todos los módulos.</p>;
+  if (!["user", "quality"].includes(account.role)) return <p className="hint">Acceso a todos los módulos.</p>;
   return (
     <label>Grupo de acceso
       <select value={account.accessGroupId || ""} onChange={(event) => onChange(event.target.value || null)}>

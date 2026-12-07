@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { requestConfirm } from "./ConfirmDialog.jsx";
 import ProfessionalLetters from "./ProfessionalLetters.jsx";
+import PayrollPeopleList from "./PayrollPeopleList.jsx";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const monthStart = () => `${today().slice(0, 7)}-01`;
@@ -68,7 +69,7 @@ export default function Payroll({ api, sectionIds, setError, setNotice }) {
     </nav>
     {tab === "mark" && <Mark api={api} />}
     {tab === "attendance" && <Attendance api={api} employees={data.employees} run={run} />}
-    {tab === "people" && <People employees={data.employees} run={run} api={api} />}
+    {tab === "people" && <PayrollPeopleList employees={data.employees} />}
     {tab === "deductions" && <Deductions api={api} employees={data.employees} run={run} />}
     {tab === "calculate" && <Liquidation api={api} />}
     {tab === "letters" && <ProfessionalLetters api={api} employees={data.employees} run={run} />}
