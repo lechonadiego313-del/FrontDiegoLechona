@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { requestConfirm } from "./ConfirmDialog.jsx";
+import ProfessionalLetters from "./ProfessionalLetters.jsx";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const monthStart = () => `${today().slice(0, 7)}-01`;
@@ -15,7 +16,41 @@ const SECTIONS = [
 ];
 const emptyEmployee = { document: "", name: "", phone: "", position: "", hireDate: "", shiftStart: "", salary: "", transportAllowance: true, active: true };
 
-function Printable({ html }) { const win = window.open("", "_blank"); if (!win) throw new Error("Permite ventanas emergentes para imprimir."); win.document.write(`<html><head><title>Diego Lechona</title><style>body{font-family:Arial;max-width:760px;margin:30px auto}table{width:100%;border-collapse:collapse}td,th{padding:7px;border:1px solid #bbb}.right{text-align:right}</style></head><body>${html}<p style="text-align:center"><button onclick="print()">Imprimir o guardar como PDF</button></p></body></html>`); win.document.close(); }
+function Printable({ html, documentClass = "" }) {
+  const win = window.open("", "_blank");
+  if (!win) throw new Error("Permite ventanas emergentes para imprimir.");
+  win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Diego Lechona</title><style>
+    @page { size: letter; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #17233d; background: #eef1f6; font-family: Arial, Helvetica, sans-serif; }
+    .document { width: 216mm; min-height: 279mm; margin: 18px auto; padding: 18mm 20mm 16mm; background: #fff; box-shadow: 0 14px 40px rgba(18,35,64,.16); }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { padding: 7px; border: 1px solid #bac3d1; }
+    th { color: #fff; background: #182c55; }
+    .right { text-align: right; }
+    .print-actions { margin: 16px auto 30px; text-align: center; }
+    .print-actions button { padding: 11px 18px; color: #fff; background: #182c55; border: 0; border-radius: 7px; font-weight: 700; cursor: pointer; }
+    .letterhead { display: grid; grid-template-columns: 34mm 1fr; gap: 8mm; align-items: center; padding-bottom: 7mm; border-bottom: 2px solid #182c55; }
+    .letter-logo { width: 31mm; height: 31mm; object-fit: contain; }
+    .letter-company { text-align: right; }
+    .letter-company strong { display: block; color: #182c55; font-size: 18pt; letter-spacing: .6px; }
+    .letter-company span { color: #d42bb1; font-size: 9pt; font-weight: 700; letter-spacing: 1.8px; text-transform: uppercase; }
+    .letter-date { margin: 12mm 0 10mm; text-align: right; font-size: 10.5pt; }
+    .letter-recipient { margin-bottom: 9mm; font-size: 10.5pt; line-height: 1.55; }
+    .letter-title { margin: 0 0 10mm; color: #182c55; font-size: 14pt; letter-spacing: 1px; text-align: center; text-transform: uppercase; }
+    .letter-body { min-height: 92mm; font-family: Georgia, 'Times New Roman', serif; font-size: 11.5pt; line-height: 1.85; text-align: justify; }
+    .letter-body p { margin: 0 0 6mm; }
+    .letter-signature { width: 75mm; margin-top: 17mm; font-size: 10.5pt; line-height: 1.45; }
+    .signature-line { margin-bottom: 3mm; border-top: 1px solid #17233d; }
+    .letter-footer { margin-top: 18mm; padding-top: 4mm; color: #667085; border-top: 1px solid #ccd3de; font-size: 8.5pt; text-align: center; }
+    @media print {
+      body { background: #fff; }
+      .document { margin: 0; box-shadow: none; }
+      .print-actions { display: none; }
+    }
+  </style></head><body><main class="document ${documentClass}">${html}</main><p class="print-actions"><button onclick="window.print()">Imprimir o guardar como PDF</button></p></body></html>`);
+  win.document.close();
+}
 
 export default function Payroll({ api, sectionIds, setError, setNotice }) {
   const sections = SECTIONS.filter(([id]) => sectionIds.includes(id));
@@ -36,7 +71,7 @@ export default function Payroll({ api, sectionIds, setError, setNotice }) {
     {tab === "people" && <People employees={data.employees} run={run} api={api} />}
     {tab === "deductions" && <Deductions api={api} employees={data.employees} run={run} />}
     {tab === "calculate" && <Liquidation api={api} />}
-    {tab === "letters" && <Letters api={api} employees={data.employees} run={run} />}
+    {tab === "letters" && <ProfessionalLetters api={api} employees={data.employees} run={run} />}
     {tab === "settings" && <Settings initial={data.settings} run={run} api={api} />}
   </div>;
 }

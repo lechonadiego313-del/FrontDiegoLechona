@@ -305,6 +305,7 @@ export default function App() {
   }, [mobileNavOpen]);
   const currentUser = data?.user;
   const canManageUsers = ["super", "user_admin"].includes(currentUser?.role);
+  const canManageSavedData = canManageUsers;
   const hasModule = (id) => currentUser?.moduleIds?.includes(id) ?? false;
   const view = requestedView === "users"
     ? (canManageUsers ? requestedView : "dash")
@@ -571,10 +572,10 @@ export default function App() {
             </nav>
             {tab === "res" && <ProgramSummary program={program} report={currentMonthReport} moduleId={moduleId} />}
             {tab === "doc" && <Documents moduleId={moduleId} documents={program.documents} notify={notify} />}
-            {tab === "fmt" && <Formats moduleId={moduleId} formats={program.formats} notify={notify} onSelectFormat={(id) => { setPreferredFormatId(id); setTab("reg"); }} />}
-            {tab === "reg" && <Records moduleId={moduleId} program={program} masters={data.masters || emptyMasters()} month={month} notify={notify} preferredFormatId={preferredFormatId} refreshKey={moduleRefresh} />}
-            {tab === "cro" && <Schedules moduleId={moduleId} schedules={program.schedules} notify={notify} personnel={data.masters?.personal || []} />}
-            {tab === "acc" && <Actions moduleId={moduleId} actions={program.actions} notify={notify} personnel={data.masters?.personal || []} />}
+            {tab === "fmt" && <Formats moduleId={moduleId} formats={program.formats} notify={notify} canManage={canManageSavedData} onSelectFormat={(id) => { setPreferredFormatId(id); setTab("reg"); }} />}
+            {tab === "reg" && <Records moduleId={moduleId} program={program} masters={data.masters || emptyMasters()} month={month} notify={notify} preferredFormatId={preferredFormatId} refreshKey={moduleRefresh} canManage={canManageSavedData} />}
+            {tab === "cro" && <Schedules moduleId={moduleId} schedules={program.schedules} notify={notify} personnel={data.masters?.personal || []} canManage={canManageSavedData} />}
+            {tab === "acc" && <Actions moduleId={moduleId} actions={program.actions} notify={notify} personnel={data.masters?.personal || []} canManage={canManageSavedData} />}
             {tab === "ale" && <Alerts alerts={currentMonthReport?.alerts || []} />}
             {tab === "inf" && <Report report={currentMonthReport} month={month} onPrint={() => window.print()} />}
             {tab === "rast" && moduleId === "traz" && <Traceability />}
@@ -1035,7 +1036,7 @@ function fileToDataUrl(file) {
   });
 }
 
-function Formats({ moduleId, formats, notify, onSelectFormat }) {
+function Formats({ moduleId, formats, notify, onSelectFormat, canManage }) {
   const [editing, setEditing] = useState(null);
   const startNew = () => setEditing({ name: "", freq: "Diario", fields: [newField()], config: defaultFormatConfig(moduleId) });
   const edit = (format) => setEditing({ ...format, config: { ...defaultFormatConfig(moduleId), ...(format.config || {}) }, fields: format.fields.map((field) => ({ ...field })) });
@@ -1087,7 +1088,7 @@ function Formats({ moduleId, formats, notify, onSelectFormat }) {
       <section className="card"><h2>Formatos</h2>
         {formats.length ? <Table headers={["Formato", "Frecuencia", "Campos", "Acciones"]}>
           {formats.map((format) => <tr key={format.id}><td>{format.name}</td><td>{format.freq}</td><td>{format.fields.map((field) => field.n).join(", ")}</td>
-            <td className="action-cell"><button onClick={() => onSelectFormat(format.id)}>Registrar</button><button onClick={() => edit(format)}>Editar</button><button className="danger-button" onClick={() => {
+            <td className="action-cell"><button onClick={() => onSelectFormat(format.id)}>Registrar</button><button disabled={!canManage} title={!canManage ? "Solo un administrador puede editar" : ""} onClick={() => edit(format)}>Editar</button><button disabled={!canManage} className="danger-button" onClick={() => {
               requestConfirm({ title: `Eliminar ${format.name}`, message: "Los registros existentes se conservarán, pero el formato dejará de estar disponible." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/formats/${format.id}`, { method: "DELETE" }), "Formato eliminado.", "bootstrap"));
             }}>Eliminar</button></td></tr>)}
         </Table> : <Empty>Crea tu primer formato para empezar.</Empty>}</section>
@@ -1095,7 +1096,7 @@ function Formats({ moduleId, formats, notify, onSelectFormat }) {
   );
 }
 
-function Records({ moduleId, program, masters, month, notify, preferredFormatId, refreshKey }) {
+function Records({ moduleId, program, masters, month, notify, preferredFormatId, refreshKey, canManage }) {
   const [formatId, setFormatId] = useState(program.formats[0]?.id || "");
   const [values, setValues] = useState({});
   const [bulkResults, setBulkResults] = useState({});
@@ -1106,7 +1107,7 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
   const [historyError, setHistoryError] = useState("");
   const [trendRecords, setTrendRecords] = useState([]);
   const [trendsLoading, setTrendsLoading] = useState(false);
-  const [attachment, setAttachment] = useState(null);
+  const [attachments, setAttachments] = useState([]);
   useEffect(() => {
     if (preferredFormatId && program.formats.some((format) => format.id === preferredFormatId)) {
       setFormatId(preferredFormatId);
@@ -1200,9 +1201,9 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
     const recordValues = bulkValue ? { ...values, __bulk: bulkValue } : values;
     const saved = await notify(() => api(`/modules/${moduleId}/records`, {
       method: "POST",
-      body: JSON.stringify({ fmt: format.id, ...meta, month, vals: recordValues, attachment }),
+      body: JSON.stringify({ fmt: format.id, ...meta, month, vals: recordValues, attachments }),
     }), "Registro guardado.");
-    if (saved) { setValues({}); setBulkResults({}); setAttachment(null); setMeta({ date: dateForMonth(month), resp: "", obs: "" }); }
+    if (saved) { setValues({}); setBulkResults({}); setAttachments([]); setMeta({ date: dateForMonth(month), resp: "", obs: "" }); }
   };
   if (!program.formats.length) return <section className="card"><Empty>Crea primero un formato en la pestaña Formatos.</Empty></section>;
   return (
@@ -1223,11 +1224,11 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
           {bulkMode === "personnel" && <PersonnelReviewMatrix personnel={bulkMasters} criteria={criteria} results={bulkResults} onChange={setBulkResults} />}
           {bulkMode === "surfaces" && <SurfaceReviewMatrix surfaces={bulkMasters} results={bulkResults} defaultResult={format.config?.defaultResult || "Cumple"} onChange={setBulkResults} />}
           <label className="wide-field">Observaciones<input value={meta.obs} onChange={(e) => setMeta({ ...meta, obs: e.target.value })} /></label>
-          {format.config?.allowAttachment && <label className="wide-field">Adjunto / soporte PDF (máx. 1,5 MB)<input type="file" accept="application/pdf,.pdf" onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return setAttachment(null);
-            if (file.type !== "application/pdf" || file.size > 1_500_000) { e.target.value = ""; return setHistoryError("El adjunto debe ser un PDF de máximo 1,5 MB."); }
-            setAttachment({ name: file.name, mime: file.type, data: await readFile(file) });
+          {format.config?.allowAttachment && <label className="wide-field">Adjuntos / soportes PDF (máx. 10 archivos de 1,5 MB)<input type="file" multiple accept="application/pdf,.pdf" onChange={async (e) => {
+            const files = [...(e.target.files || [])];
+            if (!files.length) return setAttachments([]);
+            if (files.length > 10 || files.some((file) => file.type !== "application/pdf" || file.size > 1_500_000)) { e.target.value = ""; return setHistoryError("Selecciona máximo 10 PDF de 1,5 MB cada uno."); }
+            setAttachments(await Promise.all(files.map(async (file) => ({ name: file.name, mime: file.type, data: await readFile(file) }))));
           }} /></label>}
           <button className="primary">Guardar registro</button>
         </form>}
@@ -1262,9 +1263,9 @@ function Records({ moduleId, program, masters, month, notify, preferredFormatId,
           {rows.map((record) => <tr key={record.id} className={record.devs.length ? "bad-row" : ""}>
             <td>{record.date}</td><td>{record.resp || "—"}</td>{bulkMode === "none" ? format.fields.map((field) => <td key={field.n} className={record.devs.some((item) => item.startsWith(`${field.n}:`)) ? "bad-value" : ""}>{record.vals[field.n] ?? ""}</td>) : <td><BulkReviewDetails bulk={record.vals?.__bulk} /></td>}
             <td>{record.obs}</td><td><StatusTag bad={record.devs.length > 0}>{record.devs.length ? "Desviación" : "OK"}</StatusTag></td>
-            <td>{record.attachmentName && <button onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachment`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>Descargar soporte</button>}<button className="danger-button" onClick={() => {
+            <td>{(record.attachments || []).map((attachment) => <button key={attachment.id} onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachments/${attachment.id}`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>{attachment.name}</button>)}{!record.attachments?.length && record.attachmentName && <button onClick={async () => { const file = await api(`/modules/${moduleId}/records/${record.id}/attachment`); const link = document.createElement("a"); link.href = file.data; link.download = file.name; link.click(); }}>Descargar soporte</button>}{canManage && <button className="danger-button" onClick={() => {
               requestConfirm({ title: "Eliminar registro", message: `Se eliminará el registro del ${record.date}.`, detail: "Esta acción no se puede deshacer." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/records/${record.id}`, { method: "DELETE" }), "Registro eliminado."));
-            }}>Eliminar</button></td>
+            }}>Eliminar</button>}</td>
           </tr>)}
         </Table> : <Empty>No hay registros para este formato y mes.</Empty>}</section>
     </>
@@ -1314,7 +1315,7 @@ function BulkReviewDetails({ bulk }) {
     : <span className={item.result === "No cumple" ? "bad-value" : ""}>{item.result}</span>}</div>)}</div>;
 }
 
-function Schedules({ moduleId, schedules, notify, personnel }) {
+function Schedules({ moduleId, schedules, notify, personnel, canManage }) {
   const [form, setForm] = useState({ name: "", date: TODAY, rep: "Única", resp: "" });
   const add = async (event) => {
     event.preventDefault();
@@ -1333,12 +1334,12 @@ function Schedules({ moduleId, schedules, notify, personnel }) {
     </form></section>
     <section className="card"><h2>Cronograma</h2><p className="hint">Ordenado de la fecha más próxima a la más lejana.</p>{orderedSchedules.length ? <Table headers={["Actividad", "Fecha", "Repetición", "Responsable", "Estado", ""]}>
       {orderedSchedules.map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.date}</td><td>{item.rep === "Única" ? "Única" : `Cada ${item.rep} días`}</td><td>{item.resp || "—"}</td><td><StatusTag bad={!item.ok && item.date < TODAY}>{item.ok ? "Cumplida" : item.date < TODAY ? "Vencida" : "Pendiente"}</StatusTag></td>
-        <td className="action-cell">{!item.ok && <button onClick={() => notify(() => api(`/modules/${moduleId}/schedules/${item.id}/complete`, { method: "POST", body: JSON.stringify({}) }), "Actividad marcada como cumplida.")}>✓ Cumplir</button>}<button className="danger-button" onClick={() => requestConfirm({ title: "Eliminar actividad", message: `Se eliminará “${item.name}” del cronograma.` }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/schedules/${item.id}`, { method: "DELETE" }), "Actividad eliminada."))}>Eliminar</button></td></tr>)}
+        <td className="action-cell">{!item.ok && <button disabled={!canManage} onClick={() => notify(() => api(`/modules/${moduleId}/schedules/${item.id}/complete`, { method: "POST", body: JSON.stringify({}) }), "Actividad marcada como cumplida.")}>✓ Cumplir</button>}<button disabled={!canManage} className="danger-button" onClick={() => requestConfirm({ title: "Eliminar actividad", message: `Se eliminará “${item.name}” del cronograma.` }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/schedules/${item.id}`, { method: "DELETE" }), "Actividad eliminada."))}>Eliminar</button></td></tr>)}
     </Table> : <Empty />}</section>
   </>;
 }
 
-function Actions({ moduleId, actions, notify, personnel }) {
+function Actions({ moduleId, actions, notify, personnel, canManage }) {
   const [form, setForm] = useState({ desc: "", resp: "", due: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10) });
   const [editing, setEditing] = useState(null);
   const add = async (event) => {
@@ -1395,8 +1396,8 @@ function Actions({ moduleId, actions, notify, personnel }) {
     </section>}
     <section className="card"><h2>Acciones</h2>{actions.length ? <Table headers={["Acción", "Responsable", "Límite", "Estado", "Seguimiento", ""]}>
       {actions.map((item) => <tr className={item.e !== "Cerrada" && item.due < TODAY ? "bad-row" : ""} key={item.id}><td>{item.desc}</td><td>{item.resp || "—"}</td><td>{item.due}</td><td><StatusTag bad={item.e !== "Cerrada"}>{item.e}</StatusTag></td><td>{item.e === "Cerrada" ? `${item.closedOn || ""} · ${item.closedBy || ""}` : item.actionPlan || "Pendiente de documentar"}</td><td className="action-cell">
-        <button onClick={() => manage(item)}>{item.e === "Cerrada" ? "Ver / editar" : "Gestionar"}</button>
-        <button className="danger-button" onClick={() => requestConfirm({ title: "Eliminar acción correctiva", message: `Se eliminará “${item.desc}”.`, detail: "También se perderán sus evidencias asociadas." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/actions/${item.id}`, { method: "DELETE" }), "Acción eliminada."))}>Eliminar</button>
+        <button disabled={!canManage} onClick={() => manage(item)}>{item.e === "Cerrada" ? "Ver / editar" : "Gestionar"}</button>
+        <button disabled={!canManage} className="danger-button" onClick={() => requestConfirm({ title: "Eliminar acción correctiva", message: `Se eliminará “${item.desc}”.`, detail: "También se perderán sus evidencias asociadas." }).then((confirmed) => confirmed && notify(() => api(`/modules/${moduleId}/actions/${item.id}`, { method: "DELETE" }), "Acción eliminada."))}>Eliminar</button>
       </td></tr>)}
     </Table> : <Empty />}</section>
   </>;
