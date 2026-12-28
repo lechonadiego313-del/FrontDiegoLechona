@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { requestConfirm } from "./ConfirmDialog.jsx";
 import ProfessionalLetters from "./ProfessionalLetters.jsx";
 import PayrollPeopleList from "./PayrollPeopleList.jsx";
+import { BiometricAdmin, FaceReader } from "./PayrollBiometrics.jsx";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const monthStart = () => `${today().slice(0, 7)}-01`;
@@ -11,7 +12,7 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
 const hours = (value) => value == null ? "—" : `${Math.floor(value)} h ${String(Math.round(value % 1 * 60)).padStart(2, "0")} min`;
 const TYPES = { E: "Entrada", SA: "Salida a almuerzo", EA: "Entrada de almuerzo", S: "Salida del turno" };
 const SECTIONS = [
-  ["mark", "Marcar"], ["attendance", "Asistencia"], ["people", "Personal"],
+  ["mark", "Marcar"], ["biometric-admin", "Biometría"], ["attendance", "Asistencia"], ["people", "Personal"],
   ["deductions", "Consumos y préstamos"], ["calculate", "Nómina"],
   ["letters", "Cartas"], ["settings", "Ajustes"],
 ];
@@ -68,7 +69,8 @@ export default function Payroll({ api, sectionIds, setError, setNotice }) {
     {sections.map(([id, label]) => <button key={id} className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{label}</button>)}
     </nav>
     {tab === "mark" && <Mark api={api} />}
-    {tab === "attendance" && <Attendance api={api} employees={data.employees} run={run} />}
+    {tab === "biometric-admin" && <BiometricAdmin api={api} />}
+    {tab === "attendance" && <AttendanceWithReason api={api} employees={data.employees} run={run} />}
     {tab === "people" && <PayrollPeopleList employees={data.employees} />}
     {tab === "deductions" && <Deductions api={api} employees={data.employees} run={run} />}
     {tab === "calculate" && <Liquidation api={api} />}
@@ -77,7 +79,29 @@ export default function Payroll({ api, sectionIds, setError, setNotice }) {
   </div>;
 }
 
+function AttendanceWithReason({ api, employees, run }) {
+  const [filters, setFilters] = useState({ employeeId: "", from: monthStart(), to: today() });
+  const [marks, setMarks] = useState([]);
+  const [manual, setManual] = useState({ employeeId: employees[0]?.id || "", type: "E", markedAt: "", reason: "" });
+  const search = async () => { const rows = await run(() => api(`/payroll/attendance?${new URLSearchParams(filters)}`), "", false); if (rows) setMarks(rows); };
+  useEffect(() => { search(); }, []);
+  const remove = async (mark) => {
+    const reason = window.prompt("Motivo de la corrección (5 a 500 caracteres):")?.trim();
+    if (!reason || reason.length < 5 || reason.length > 500) return;
+    if (!await requestConfirm({ title: "Anular marcación", message: "Se retirará la marcación del historial y quedará registrada en auditoría." })) return;
+    const result = await run(async () => {
+      await api(`/payroll/attendance/${mark.id}`, { method: "DELETE", body: JSON.stringify({ reason }) });
+      return true;
+    }, "Marcación anulada.", false);
+    if (result) await search();
+  };
+  return <><section className="card"><h2>Historial de asistencia</h2><div className="form-grid payroll-filters"><label>Persona<select value={filters.employeeId} onChange={(e) => setFilters({ ...filters, employeeId: e.target.value })}><option value="">Todas</option>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Desde<input type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label><label>Hasta<input type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label><button className="primary" onClick={search}>Ver</button></div></section>
+    <section className="card"><h3>Marcación manual excepcional</h3><div className="form-grid"><label>Persona<select value={manual.employeeId} onChange={(e) => setManual({ ...manual, employeeId: e.target.value })}>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Tipo<select value={manual.type} onChange={(e) => setManual({ ...manual, type: e.target.value })}>{Object.entries(TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><label>Fecha y hora<input type="datetime-local" value={manual.markedAt} onChange={(e) => setManual({ ...manual, markedAt: e.target.value })} /></label><label>Motivo<input value={manual.reason} minLength="5" maxLength="500" onChange={(e) => setManual({ ...manual, reason: e.target.value })} /></label><button onClick={async () => { if (await run(() => api("/payroll/attendance", { method: "POST", body: JSON.stringify(manual) }), "Marcación manual registrada.", false)) { setManual({ ...manual, markedAt: "", reason: "" }); search(); } }}>Registrar</button></div></section>
+    <section className="card"><div className="table-wrap"><table><thead><tr><th>Fecha y hora</th><th>Persona</th><th>Tipo</th><th>Método / motivo</th><th>Corrección</th></tr></thead><tbody>{marks.length ? marks.map((mark) => <tr key={mark.id}><td>{new Date(mark.markedAt).toLocaleString("es-CO")}</td><td>{mark.employee?.name}</td><td>{TYPES[mark.type]}</td><td>{mark.manual ? `Manual: ${mark.manualReason}` : mark.method === "facial" ? "Facial" : "Cédula"}</td><td><button className="danger-button" onClick={() => remove(mark)}>Anular</button></td></tr>) : <tr><td colSpan="5">Sin registros.</td></tr>}</tbody></table></div></section></>;
+}
+
 function Mark({ api }) {
+  const [mode, setMode] = useState("face");
   const [document, setDocument] = useState("");
   const [feedback, setFeedback] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -106,7 +130,9 @@ function Mark({ api }) {
     }
   }
 
-  return (
+  if (mode === "face") return <><div className="actions no-print"><button className="primary">Lector facial</button><button onClick={() => setMode("document")}>Usar cédula</button></div><FaceReader api={api} /></>;
+  return (<>
+    <div className="actions no-print"><button onClick={() => setMode("face")}>Lector facial</button><button className="primary">Usar cédula</button></div>
     <section className="card">
       <div className="card-header"><div><span className="eyebrow">AUTOSERVICIO</span><h2>Registrar asistencia</h2></div></div>
       <label>Cédula
@@ -122,11 +148,11 @@ function Mark({ api }) {
         ))}
       </div>
       {feedback && <div className={`message ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}>{feedback.text}</div>}
-    </section>
+    </section></>
   );
 }
 
-function Attendance({ api, employees, run }) { const [filters, setFilters] = useState({ employeeId: "", from: monthStart(), to: today() }); const [marks, setMarks] = useState([]); const [manual, setManual] = useState({ employeeId: employees[0]?.id || "", type: "E", markedAt: "" }); const search = async () => { const q = new URLSearchParams(filters); const rows = await run(() => api(`/payroll/attendance?${q}`), "", false); if (rows) setMarks(rows); }; useEffect(() => { search(); }, []);
+function Attendance({ api, employees, run }) { const [filters, setFilters] = useState({ employeeId: "", from: monthStart(), to: today() }); const [marks, setMarks] = useState([]); const [manual, setManual] = useState({ employeeId: employees[0]?.id || "", type: "E", markedAt: "", reason: "" }); const search = async () => { const q = new URLSearchParams(filters); const rows = await run(() => api(`/payroll/attendance?${q}`), "", false); if (rows) setMarks(rows); }; useEffect(() => { search(); }, []);
   const grouped = useMemo(() => { const map = {}; marks.forEach((mark) => { const key = `${mark.employeeId}:${mark.markedAt.slice(0,10)}`; (map[key] ||= { date: mark.markedAt.slice(0,10), employee: mark.employee, marks: {} }).marks[mark.type] ||= mark; }); return Object.values(map); }, [marks]);
   return <><section className="card"><h2>Historial y alertas</h2><div className="form-grid payroll-filters"><label>Persona<select value={filters.employeeId} onChange={(e) => setFilters({ ...filters, employeeId: e.target.value })}><option value="">Todas</option>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Desde<input type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label><label>Hasta<input type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label><button className="primary" onClick={search}>Ver</button></div></section><section className="card"><h3>Agregar marcación manual</h3><div className="form-grid payroll-filters"><label>Persona<select value={manual.employeeId} onChange={(e) => setManual({ ...manual, employeeId: e.target.value })}>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Tipo<select value={manual.type} onChange={(e) => setManual({ ...manual, type: e.target.value })}>{Object.entries(TYPES).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label><label>Fecha y hora<input type="datetime-local" value={manual.markedAt} onChange={(e) => setManual({ ...manual, markedAt: e.target.value })} /></label><button onClick={async () => { if (await run(() => api("/payroll/attendance", { method: "POST", body: JSON.stringify(manual) }), "Marcación agregada.", false)) search(); }}>Agregar</button></div></section><section className="card"><div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th>{Object.values(TYPES).map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>{grouped.length ? grouped.map((day) => <tr key={`${day.employee.id}:${day.date}`}><td>{day.date}</td><td>{day.employee.name}</td>{Object.keys(TYPES).map((type) => <td key={type}>{day.marks[type] ? <>{new Date(day.marks[type].markedAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })} <button className="danger-button" onClick={async () => { if (await requestConfirm({ title: "Eliminar marcación", message: "La marcación se eliminará de forma permanente." })) { await run(() => api(`/payroll/attendance/${day.marks[type].id}`, { method: "DELETE" }), "Marcación eliminada.", false); search(); } }}>Borrar</button></> : "—"}</td>)}</tr>) : <tr><td colSpan="6">Sin registros en este rango.</td></tr>}</tbody></table></div></section></>;
 }
