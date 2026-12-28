@@ -29,3 +29,9 @@ Para probar localmente una compilación:
 ```powershell
 npm run preview
 ```
+# Lector facial de Nómina
+
+Vercel debe servir el frontend por HTTPS y `VITE_API_URL` debe apuntar a la API de Render. La primera apertura descarga YuNet/SFace y el runtime WebAssembly; después el procesamiento de imagen ocurre localmente. Verifique permisos de cámara del navegador, carga de `/models/*.onnx`, CORS exacto en Render y los permisos `payroll:mark` / `payroll:biometric-admin`.
+
+No hay detección de vida verificada. Antes del piloto calibre umbral y margen con voluntarios autorizados, iluminación y cámaras representativas, midiendo falsos positivos y negativos; no conserve fotos de prueba.
+
