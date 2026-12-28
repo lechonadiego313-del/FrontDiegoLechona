@@ -278,6 +278,7 @@ export default function App() {
   const [data, setData] = useState(null);
   const [programs, setPrograms] = useState({});
   const [requestedView, setView] = useState("dash");
+  const [masterStart, setMasterStart] = useState("");
   const [tab, setTab] = useState("res");
   const [month, setMonth] = useState(DEFAULT_MONTH);
   const [preferredFormatId, setPreferredFormatId] = useState("");
@@ -548,11 +549,11 @@ export default function App() {
         {view === "dash" && (data.modules.length > 0
           ? <Dashboard data={data} report={currentMonthReport} month={month} loading={reportLoading} onPrint={() => window.print()} />
           : <section className="card"><p>{currentUser?.moduleIds.length ? "Selecciona un módulo en el menú." : "Tu cuenta está activa. Pide a un administrador que te asigne un grupo de acceso."}</p></section>)}
-        {view === "mae" && <Masters data={data} notify={notify} setError={setError} canManage={canManageSavedData} />}
+        {view === "mae" && <Masters data={data} notify={notify} setError={setError} canManage={canManageSavedData} initialCategory={masterStart} />}
         {view === "bk" && <Backup lastBackup={data.lastBackup} month={month} notify={notify} />}
         {view === "users" && canManageUsers && <UserManagement currentUser={currentUser} />}
         {view === "dispatch-control" && <DispatchControl api={api} setError={setError} setNotice={setNotice} />}
-        {view === "payroll" && <Payroll api={api} sectionIds={currentUser.payrollSectionIds || []} setError={setError} setNotice={setNotice} />}
+        {view === "payroll" && <Payroll api={api} sectionIds={currentUser.payrollSectionIds || []} setError={setError} setNotice={setNotice} openPersonnel={hasModule("mae") ? () => { setMasterStart("personal"); setView("mae"); } : undefined} />}
         {!isSpecialView && !program && (programLoading
           ? <ModuleLoading />
           : <section className="card module-load-error">
@@ -751,8 +752,8 @@ function StatusTag({ bad, children }) {
   return <span className={`tag ${bad ? "bad" : "good"}`}>{children}</span>;
 }
 
-function Masters({ data, notify, setError, canManage }) {
-  const [category, setCategory] = useState("");
+function Masters({ data, notify, setError, canManage, initialCategory = "" }) {
+  const [category, setCategory] = useState(initialCategory);
   const [value, setValue] = useState("");
   const [filter, setFilter] = useState("");
   const [equipmentConfig, setEquipmentConfig] = useState({ type: "Refrigeración", min: "0", max: "4" });
