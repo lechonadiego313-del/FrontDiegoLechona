@@ -12,7 +12,7 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
 const hours = (value) => value == null ? "—" : `${Math.floor(value)} h ${String(Math.round(value % 1 * 60)).padStart(2, "0")} min`;
 const TYPES = { E: "Entrada", SA: "Salida a almuerzo", EA: "Entrada de almuerzo", S: "Salida del turno" };
 const SECTIONS = [
-  ["mark", "Marcar"], ["biometric-admin", "Biometría"], ["attendance", "Asistencia"], ["people", "Personal"],
+  ["mark", "Lector facial"], ["biometric-admin", "Registrar rostros"], ["attendance", "Asistencia"], ["people", "Personal"],
   ["deductions", "Consumos y préstamos"], ["calculate", "Nómina"],
   ["letters", "Cartas"], ["settings", "Ajustes"],
 ];
@@ -54,7 +54,7 @@ function Printable({ html, documentClass = "" }) {
   win.document.close();
 }
 
-export default function Payroll({ api, sectionIds, setError, setNotice }) {
+export default function Payroll({ api, sectionIds, setError, setNotice, openPersonnel }) {
   const sections = SECTIONS.filter(([id]) => sectionIds.includes(id));
   const [selectedTab, setTab] = useState("");
   const tab = sectionIds.includes(selectedTab) ? selectedTab : sections[0]?.[0];
@@ -68,10 +68,10 @@ export default function Payroll({ api, sectionIds, setError, setNotice }) {
   return <div className="payroll-module"><nav className="tabs no-print" aria-label="Secciones de nómina">
     {sections.map(([id, label]) => <button key={id} className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{label}</button>)}
     </nav>
-    {tab === "mark" && <Mark api={api} />}
-    {tab === "biometric-admin" && <BiometricAdmin api={api} />}
+    {tab === "mark" && <FaceReader api={api} />}
+    {tab === "biometric-admin" && <BiometricAdmin api={api} openPersonnel={openPersonnel} />}
     {tab === "attendance" && <AttendanceWithReason api={api} employees={data.employees} run={run} />}
-    {tab === "people" && <PayrollPeopleList employees={data.employees} />}
+    {tab === "people" && <>{sectionIds.includes("biometric-admin") && <button onClick={() => setTab("biometric-admin")}>Registrar rostros del personal</button>}<PayrollPeopleList employees={data.employees} /></>}
     {tab === "deductions" && <Deductions api={api} employees={data.employees} run={run} />}
     {tab === "calculate" && <Liquidation api={api} />}
     {tab === "letters" && <ProfessionalLetters api={api} employees={data.employees} run={run} />}
@@ -82,7 +82,22 @@ export default function Payroll({ api, sectionIds, setError, setNotice }) {
 function AttendanceWithReason({ api, employees, run }) {
   const [filters, setFilters] = useState({ employeeId: "", from: monthStart(), to: today() });
   const [marks, setMarks] = useState([]);
-  const [manual, setManual] = useState({ employeeId: employees[0]?.id || "", type: "E", markedAt: "", reason: "" });
+  const [manual, setManual] = useState({ employeeId: employees[0]?.id || "", markedAt: "", reason: "" });
+  const dailyLabels = new Map();
+  const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota", dateStyle: "short" });
+  const groups = new Map();
+  for (const mark of marks) {
+    if (!["E", "S"].includes(mark.type)) continue;
+    const key = `${mark.employeeId}:${localDay.format(new Date(mark.markedAt))}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(mark);
+  }
+  for (const group of groups.values()) {
+    group.sort((left, right) => new Date(left.markedAt) - new Date(right.markedAt));
+    group.forEach((mark, index) => {
+      dailyLabels.set(mark.id, index === 0 ? "Entrada" : index === group.length - 1 ? "Salida" : "Registro intermedio");
+    });
+  }
   const search = async () => { const rows = await run(() => api(`/payroll/attendance?${new URLSearchParams(filters)}`), "", false); if (rows) setMarks(rows); };
   useEffect(() => { search(); }, []);
   const remove = async (mark) => {
@@ -96,66 +111,10 @@ function AttendanceWithReason({ api, employees, run }) {
     if (result) await search();
   };
   return <><section className="card"><h2>Historial de asistencia</h2><div className="form-grid payroll-filters"><label>Persona<select value={filters.employeeId} onChange={(e) => setFilters({ ...filters, employeeId: e.target.value })}><option value="">Todas</option>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Desde<input type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label><label>Hasta<input type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label><button className="primary" onClick={search}>Ver</button></div></section>
-    <section className="card"><h3>Marcación manual excepcional</h3><div className="form-grid"><label>Persona<select value={manual.employeeId} onChange={(e) => setManual({ ...manual, employeeId: e.target.value })}>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Tipo<select value={manual.type} onChange={(e) => setManual({ ...manual, type: e.target.value })}>{Object.entries(TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><label>Fecha y hora<input type="datetime-local" value={manual.markedAt} onChange={(e) => setManual({ ...manual, markedAt: e.target.value })} /></label><label>Motivo<input value={manual.reason} minLength="5" maxLength="500" onChange={(e) => setManual({ ...manual, reason: e.target.value })} /></label><button onClick={async () => { if (await run(() => api("/payroll/attendance", { method: "POST", body: JSON.stringify(manual) }), "Marcación manual registrada.", false)) { setManual({ ...manual, markedAt: "", reason: "" }); search(); } }}>Registrar</button></div></section>
-    <section className="card"><div className="table-wrap"><table><thead><tr><th>Fecha y hora</th><th>Persona</th><th>Tipo</th><th>Método / motivo</th><th>Corrección</th></tr></thead><tbody>{marks.length ? marks.map((mark) => <tr key={mark.id}><td>{new Date(mark.markedAt).toLocaleString("es-CO")}</td><td>{mark.employee?.name}</td><td>{TYPES[mark.type]}</td><td>{mark.manual ? `Manual: ${mark.manualReason}` : mark.method === "facial" ? "Facial" : "Cédula"}</td><td><button className="danger-button" onClick={() => remove(mark)}>Anular</button></td></tr>) : <tr><td colSpan="5">Sin registros.</td></tr>}</tbody></table></div></section></>;
+    <section className="card"><h3>Marcación manual excepcional</h3><div className="form-grid"><label>Persona<select value={manual.employeeId} onChange={(e) => setManual({ ...manual, employeeId: e.target.value })}>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Fecha y hora<input type="datetime-local" value={manual.markedAt} onChange={(e) => setManual({ ...manual, markedAt: e.target.value })} /></label><label>Motivo<input value={manual.reason} minLength="5" maxLength="500" onChange={(e) => setManual({ ...manual, reason: e.target.value })} /></label><button onClick={async () => { if (await run(() => api("/payroll/attendance", { method: "POST", body: JSON.stringify(manual) }), "Marcación manual registrada.", false)) { setManual({ ...manual, markedAt: "", reason: "" }); search(); } }}>Registrar</button></div></section>
+    <section className="card"><div className="table-wrap"><table><thead><tr><th>Fecha y hora</th><th>Persona</th><th>Tipo</th><th>Método / motivo</th><th>Corrección</th></tr></thead><tbody>{marks.length ? marks.map((mark) => <tr key={mark.id}><td>{new Date(mark.markedAt).toLocaleString("es-CO")}</td><td>{mark.employee?.name}</td><td>{dailyLabels.get(mark.id) || TYPES[mark.type]}</td><td>{mark.manual ? `Manual: ${mark.manualReason}` : mark.method === "facial" ? "Facial" : "Cédula"}</td><td><button className="danger-button" onClick={() => remove(mark)}>Anular</button></td></tr>) : <tr><td colSpan="5">Sin registros.</td></tr>}</tbody></table></div></section></>;
 }
 
-function Mark({ api }) {
-  const [mode, setMode] = useState("face");
-  const [document, setDocument] = useState("");
-  const [feedback, setFeedback] = useState(null);
-  const [saving, setSaving] = useState(false);
-
-  async function mark(type) {
-    setSaving(true);
-    setFeedback(null);
-    const submit = (confirmWarning) => api("/payroll/mark", {
-      method: "POST",
-      body: JSON.stringify({ document: document.trim(), type, confirmWarning }),
-    });
-    try {
-      const response = await submit(false).catch(async (error) => {
-        if (error.code !== "CONFIRM_MARK") throw error;
-        const confirmed = await requestConfirm({ title: "Confirmar marcación", message: error.message });
-        return confirmed ? submit(true) : null;
-      });
-      if (response) {
-        const time = new Date(response.mark.markedAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
-        setFeedback({ text: `${TYPES[type]} registrada a las ${time}.` });
-      }
-    } catch (error) {
-      setFeedback({ error: true, text: error.message });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (mode === "face") return <><div className="actions no-print"><button className="primary">Lector facial</button><button onClick={() => setMode("document")}>Usar cédula</button></div><FaceReader api={api} /></>;
-  return (<>
-    <div className="actions no-print"><button onClick={() => setMode("face")}>Lector facial</button><button className="primary">Usar cédula</button></div>
-    <section className="card">
-      <div className="card-header"><div><span className="eyebrow">AUTOSERVICIO</span><h2>Registrar asistencia</h2></div></div>
-      <label>Cédula
-        <input inputMode="numeric" value={document} disabled={saving} onChange={(event) => {
-          setDocument(event.target.value);
-          setFeedback(null);
-        }} placeholder="Ej: 1020304050" />
-      </label>
-      <p className="message">{document.trim() ? "Elige la marcación." : "Escribe tu cédula para empezar."}</p>
-      <div className="payroll-mark-grid">
-        {Object.entries(TYPES).map(([type, label]) => (
-          <button key={type} disabled={saving || !document.trim()} onClick={() => mark(type)}>{label}</button>
-        ))}
-      </div>
-      {feedback && <div className={`message ${feedback.error ? "error" : "success"}`} role={feedback.error ? "alert" : "status"}>{feedback.text}</div>}
-    </section></>
-  );
-}
-
-function Attendance({ api, employees, run }) { const [filters, setFilters] = useState({ employeeId: "", from: monthStart(), to: today() }); const [marks, setMarks] = useState([]); const [manual, setManual] = useState({ employeeId: employees[0]?.id || "", type: "E", markedAt: "", reason: "" }); const search = async () => { const q = new URLSearchParams(filters); const rows = await run(() => api(`/payroll/attendance?${q}`), "", false); if (rows) setMarks(rows); }; useEffect(() => { search(); }, []);
-  const grouped = useMemo(() => { const map = {}; marks.forEach((mark) => { const key = `${mark.employeeId}:${mark.markedAt.slice(0,10)}`; (map[key] ||= { date: mark.markedAt.slice(0,10), employee: mark.employee, marks: {} }).marks[mark.type] ||= mark; }); return Object.values(map); }, [marks]);
-  return <><section className="card"><h2>Historial y alertas</h2><div className="form-grid payroll-filters"><label>Persona<select value={filters.employeeId} onChange={(e) => setFilters({ ...filters, employeeId: e.target.value })}><option value="">Todas</option>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Desde<input type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label><label>Hasta<input type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label><button className="primary" onClick={search}>Ver</button></div></section><section className="card"><h3>Agregar marcación manual</h3><div className="form-grid payroll-filters"><label>Persona<select value={manual.employeeId} onChange={(e) => setManual({ ...manual, employeeId: e.target.value })}>{employees.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><label>Tipo<select value={manual.type} onChange={(e) => setManual({ ...manual, type: e.target.value })}>{Object.entries(TYPES).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label><label>Fecha y hora<input type="datetime-local" value={manual.markedAt} onChange={(e) => setManual({ ...manual, markedAt: e.target.value })} /></label><button onClick={async () => { if (await run(() => api("/payroll/attendance", { method: "POST", body: JSON.stringify(manual) }), "Marcación agregada.", false)) search(); }}>Agregar</button></div></section><section className="card"><div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th>{Object.values(TYPES).map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>{grouped.length ? grouped.map((day) => <tr key={`${day.employee.id}:${day.date}`}><td>{day.date}</td><td>{day.employee.name}</td>{Object.keys(TYPES).map((type) => <td key={type}>{day.marks[type] ? <>{new Date(day.marks[type].markedAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })} <button className="danger-button" onClick={async () => { if (await requestConfirm({ title: "Eliminar marcación", message: "La marcación se eliminará de forma permanente." })) { await run(() => api(`/payroll/attendance/${day.marks[type].id}`, { method: "DELETE" }), "Marcación eliminada.", false); search(); } }}>Borrar</button></> : "—"}</td>)}</tr>) : <tr><td colSpan="6">Sin registros en este rango.</td></tr>}</tbody></table></div></section></>;
-}
 
 function People({ employees, api, run }) { const [editing, setEditing] = useState(null); const [form, setForm] = useState(emptyEmployee); const edit = (row) => { setEditing(row); setForm({ ...row, salary: Number(row.salary) }); }; const save = async (e) => { e.preventDefault(); const isExisting = Boolean(editing?.id); const url = isExisting ? `/payroll/employees/${editing.id}` : "/payroll/employees"; if (await run(() => api(url, { method: isExisting ? "PUT" : "POST", body: JSON.stringify(form) }), "Persona guardada.")) { setEditing(null); setForm(emptyEmployee); } };
   return <><section className="card"><div className="card-header"><div><h2>Personal</h2><p>Los cambios quedan registrados en el historial laboral.</p></div><button className="primary" onClick={() => { setEditing({}); setForm(emptyEmployee); }}>Agregar persona</button></div>{editing && <form className="form-grid payroll-person-form" onSubmit={save}>{[["name","Nombre completo"],["document","Cédula"],["phone","Celular (con 57)"],["position","Cargo"]].map(([key,label]) => <label key={key}>{label}<input required={key === "name" || key === "document"} disabled={Boolean(editing.id) && key === "document"} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}<label>Fecha de ingreso<input type="date" value={form.hireDate || ""} onChange={(e) => setForm({ ...form, hireDate: e.target.value })} /></label><label>Hora de turno<input type="time" value={form.shiftStart || ""} onChange={(e) => setForm({ ...form, shiftStart: e.target.value })} /></label><label>Sueldo base mensual<input required min="1" type="number" value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} /></label><label>Auxilio de transporte<select value={String(form.transportAllowance)} onChange={(e) => setForm({ ...form, transportAllowance: e.target.value === "true" })}><option value="true">Sí aplica</option><option value="false">No aplica</option></select></label><label>Estado<select value={String(form.active)} onChange={(e) => setForm({ ...form, active: e.target.value === "true" })}><option value="true">Activo</option><option value="false">Inactivo</option></select></label><div className="actions"><button type="button" onClick={() => setEditing(null)}>Cancelar</button><button className="primary">Guardar</button></div></form>}</section><section className="card"><div className="table-wrap"><table><thead><tr><th>Nombre</th><th>Cédula</th><th>Cargo</th><th>Sueldo</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{employees.length ? employees.map((row) => <tr key={row.id}><td>{row.name}</td><td>{row.document}</td><td>{row.position || "—"}</td><td>{money(row.salary)}</td><td><span className={`tag ${row.active ? "good" : "bad"}`}>{row.active ? "Activo" : "Inactivo"}</span></td><td><button onClick={() => edit(row)}>Editar</button> <details><summary>Historial</summary>{row.history?.length ? row.history.slice().reverse().map((h,i) => <p key={i}><small>{new Date(h.at).toLocaleString("es-CO")} · {h.by}</small><br />{h.text}</p>) : <p>Sin cambios.</p>}</details></td></tr>) : <tr><td colSpan="6">Aún no hay personal.</td></tr>}</tbody></table></div></section></>;
